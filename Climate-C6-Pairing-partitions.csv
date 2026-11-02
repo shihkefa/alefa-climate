@@ -1,0 +1,6 @@
+# 4 MB ESP32-C6: one 3.5 MB factory application; USB updates only.
+# Keep NVS at a fixed address across subsequent USB firmware updates.
+# Name, Type, SubType, Offset, Size, Flags
+phy_init, data, phy, 0x9000, 0x1000,
+factory, app, factory, 0x10000, 0x380000,
+nvs, data, nvs, 0x390000, 0x70000,

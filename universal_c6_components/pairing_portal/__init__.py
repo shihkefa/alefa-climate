@@ -12,7 +12,6 @@ CONFIG_SCHEMA = cv.Schema({
     cv.GenerateID(): cv.declare_id(PairingPortal),
     cv.GenerateID(web_server_base.CONF_WEB_SERVER_BASE_ID): cv.use_id(web_server_base.WebServerBase),
     cv.Required("matter_id"): cv.use_id(MatterComponent),
-    cv.Required("password"): cv.All(cv.string_strict, cv.Length(min=8, max=63)),
 }).extend(cv.COMPONENT_SCHEMA)
 
 def _final_validate(config):
@@ -27,6 +26,4 @@ async def to_code(config):
     parent = await cg.get_variable(config["matter_id"])
     var = cg.new_Pvariable(config[CONF_ID], base, parent)
     await cg.register_component(var, config)
-    cg.add(var.set_password(config["password"]))
-    cg.add_define("USE_WEBSERVER_AUTH")
     cg.add_library("wjtje/qr-code-generator-library", "1.7.0")

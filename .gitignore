@@ -1,8 +1,10 @@
-# Alpha Universal C6 development repository
-# Build output and private credentials are intentionally excluded.
+# Local build products and private credentials
 **/.esphome/
 **/.pioenvs/
-**/.pio/libdeps/
+**/.pio/
+**/build/
+**/__pycache__/
+*.pyc
 *.elf
 *.map
 *.log
@@ -10,3 +12,10 @@
 *.bin
 *.zip
 .climate-c6-pairing-credentials.yaml
+secrets.yaml
+.env
+
+# Deliberately published, versioned and checksum-verified release artifacts
+!releases/v*/alefa-universal.factory.bin
+!releases/v*/Alpha-Universal-C6-*-Matter.zip
+!releases/v*/validation/*.log

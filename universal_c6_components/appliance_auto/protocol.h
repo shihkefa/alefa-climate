@@ -8,14 +8,16 @@
 #include <vector>
 
 namespace esphome::appliance_auto {
-enum class Profile : uint8_t { UNKNOWN, TAI_AC, TAI_DEHUM, S21_AC };
+enum class Profile : uint8_t { UNKNOWN, TAI_AC, TAI_DEHUM, S21_AC, CN105_AC, X50_AC };
 enum class Mode : uint8_t { OFF=0, AUTO=1, COOL=3, HEAT=4, FAN=7, DRY=8 };
 inline bool valid_mode(int m) { return m==0 || m==1 || m==3 || m==4 || m==7 || m==8; }
-inline bool is_ac(Profile p) { return p==Profile::TAI_AC || p==Profile::S21_AC; }
+inline bool is_ac(Profile p) { return p==Profile::TAI_AC || p==Profile::S21_AC || p==Profile::CN105_AC || p==Profile::X50_AC; }
 struct State {
   bool power{false}; Mode mode{Mode::OFF}; uint8_t speed{0};
   float target{NAN}, temperature{NAN};
   std::array<uint8_t,4> s21_raw{};
+  bool cn_temp_b{false}, cn_wide_adjust{false};
+  uint8_t x50_mode{2}, x50_vane{0};
   // TaiSEIA status frames carry many optional services in the same triplet
   // format. Keep the raw values so the ESPHome entities can expose the
   // switches/numbers from the upstream taixia examples without inventing
@@ -47,36 +49,58 @@ inline std::string tai_text(const std::vector<uint8_t> &f, uint8_t svc) {
   }
   return s;
 }
-inline bool tai_state(const std::vector<uint8_t>& f, Profile profile, State &out) {
+// Derive the public state from the raw services. In particular, retain the raw
+// AC mode while power is off so a later power-only update restores that mode.
+inline bool tai_rebuild_state(Profile profile, State &s) {
+  if(profile!=Profile::TAI_AC && profile!=Profile::TAI_DEHUM) return false;
+  if(!s.value_valid[0] || s.values[0]>1) return false;
+  s.power=s.values[0]!=0;
+  if(profile==Profile::TAI_DEHUM) {
+    if(!s.value_valid[14] || s.values[14]>4 || (s.power && s.values[14]==0)) return false;
+    s.speed=static_cast<uint8_t>(s.values[14]);
+    s.mode=Mode::OFF; s.target=NAN; s.temperature=NAN;
+    return true;
+  }
+  if(!s.value_valid[1] || s.values[1]>4 || !s.value_valid[2] || s.values[2]>6 ||
+     !s.value_valid[3] || s.values[3]<10 || s.values[3]>40) return false;
+  constexpr Mode modes[]{Mode::COOL,Mode::DRY,Mode::FAN,Mode::AUTO,Mode::HEAT};
+  s.mode=s.power ? modes[s.values[1]] : Mode::OFF;
+  s.speed=static_cast<uint8_t>(s.values[2]);
+  s.target=static_cast<float>(s.values[3]);
+  s.temperature=NAN;
+  if(s.value_valid[4]) {
+    const uint16_t raw=s.values[4];
+    // Explicit two's-complement conversion avoids implementation-defined
+    // unsigned-to-signed narrowing for valid negative temperatures.
+    const int32_t temperature=raw>=0x8000 ? int32_t(raw)-0x10000 : int32_t(raw);
+    if(temperature>=-40 && temperature<=85) s.temperature=static_cast<float>(temperature);
+  }
+  return true;
+}
+// Merge a TaiSEIA status delta into a previously validated state. Omitted
+// services retain their last report; an explicit 0xffff clears that service.
+// Unknown/invalid core services reject the whole update. No failure mutates out,
+// including when previous and out alias the same State object.
+inline bool tai_update(const std::vector<uint8_t>& f, Profile profile,
+                       const State &previous, State &out) {
   if (!tai_valid(f) || f[1]!=0 || f[2]!=8 || (f.size()-4)%3) return false;
   if(profile!=Profile::TAI_AC && profile!=Profile::TAI_DEHUM) return false;
-  State s; bool power=false,speed=false,mode=false,target=false;
+  State s=previous;
   std::array<bool,128> seen{};
   for(size_t i=3;i+2<f.size()-1;i+=3) {
     const uint8_t svc=f[i]; const uint16_t v=uint16_t(f[i+1])*256+f[i+2];
     if(svc>=128 || seen[svc]) return false;
     seen[svc]=true;
-    if(v==0xffff) continue;
-    s.values[svc]=v; s.value_valid[svc]=1;
-    if(svc==0) { if(v>1) return false; s.power=v; power=true; }
-    if(profile==Profile::TAI_DEHUM) {
-      if(svc==14) { if(v>4) return false; s.speed=v; speed=true; }
-    } else {
-      if(svc==1) {
-        if(v>4) return false;
-        constexpr Mode modes[]{Mode::COOL,Mode::DRY,Mode::FAN,Mode::AUTO,Mode::HEAT};
-        s.mode=modes[v]; mode=true;
-      }
-      if(svc==2) { if(v>6) return false; s.speed=v; speed=true; }
-      if(svc==3) { if(v<10 || v>40) return false; s.target=v; target=true; }
-      if(svc==4) { const int16_t t=v; if(t>=-40 && t<=85) s.temperature=t; }
-    }
+    s.values[svc]=v==0xffff ? 0 : v;
+    s.value_valid[svc]=v!=0xffff;
   }
-  if(!power || !speed) return false;
-  if(profile==Profile::TAI_DEHUM && s.power && !s.speed) return false;
-  if(profile==Profile::TAI_AC && (!mode || !target)) return false;
-  if(!s.power) s.mode=Mode::OFF;
+  if(!tai_rebuild_state(profile,s)) return false;
   out=s; return true;
+}
+// Initial identification remains strict: a single status response must contain
+// the complete core. Optional-only frames cannot establish appliance identity.
+inline bool tai_state(const std::vector<uint8_t>& f, Profile profile, State &out) {
+  return tai_update(f,profile,State{},out);
 }
 inline uint8_t s21_sum(const uint8_t *p,size_t n) {
   uint8_t c=0; while(n--) c+=*p++;

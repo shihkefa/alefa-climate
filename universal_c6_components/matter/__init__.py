@@ -206,6 +206,16 @@ async def to_code(config: ConfigType):
         ref=ESP_MATTER_VERSION,
     )
 
+    # ESPHome's generated ``src`` component contains the Matter bridge sources,
+    # while esp-matter is fetched as a managed IDF component.  The managed
+    # component is not part of the generated src target's include path by
+    # default, so expose its public headers explicitly.  Use CORE's build path
+    # rather than a host-specific absolute path so this works on HA and local
+    # ESPHome installations alike.
+    cg.add_build_flag(
+        f"-I{CORE.relative_build_path('managed_components/davidvtwout__esp_matter/components/esp_matter')}"
+    )
+
     cg.add_define("USE_MATTER")
 
     # esp_matter's CMakeLists.txt defaults EXECUTABLE_COMPONENT_NAME to "main", but ESPHome

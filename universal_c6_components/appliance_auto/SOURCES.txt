@@ -1,4 +1,47 @@
-Alpha Universal 0.6.2
+Alpha Universal 0.6.23
+
+Daikin X50A (experimental, added 2026-11-03):
+https://github.com/maxmacstn/Daikin2MQTT
+commit acfe195e33db3cb5d4529af0ccc6938a0742a8dd
+src/DaikinController/DaikinUART.{h,cpp}, DaikinController.{h,cpp}.
+Copyright (c) 2024 MaxMacSTN, LGPL-2.1-or-later (TAIXIA-LICENSE contains LGPL-2.1).
+Corroborating source:
+https://github.com/revk/xESP32-Faikout
+commit a9043736b24185ad49a3e1c20533d5892ab6c92e, ESP/main/Faikout.c (GPL-3.0).
+The combined component remains GPL-3.0-or-later; existing LICENSE applies.
+Subset: 9600 8E1, additive FF checksum, AA ready response, optional BA model/BB,
+two independently valid CA power/mode/fan states, BD inlet/target temperature,
+BE vane telemetry, masked CA/CB commands. TX20/RX19, single UART owner.
+CA and CB controls are coalesced independently, preserving unrelated fields.
+Shared interface exposes Auto/Low/Medium/High (native fixed speeds 2/4/6).
+No X50A energy/instantaneous power, P1/P2, horizontal swing or advanced services.
+BE motion follows Faikout payload[5] (0/1); stationary position uses payload[4]
+when 0..4. Daikin2MQTT instead interprets [4] as swing/position. This upstream
+disagreement is explicitly unverified on hardware; no X50A model-wide vane
+compatibility is claimed. Unknown motion flags disable the portal vane control.
+
+Mitsubishi Electric CN105:
+User reference https://github.com/xangin/MitsubishiCN105ESPHome
+Its YAML imports https://github.com/echavet/MitsubishiCN105ESPHome
+Reviewed 2026-11-02. BSD-2-Clause upstream license: CN105-LICENSE.
+Reference blobs (Git SHA1, components/cn105):
+cn105_types.h b3c43d95d896bb03abb22e92f562be4cc8a3ecce
+cn105_protocol.h 5e86a64f723f8ea2154141185a71df1027ec8805
+heatpump_profile.cpp d640e7abfff28eb350bf2d6c28ba69fe05e69b60
+heatpump_profile_protocol.h f216271612e365e27ac1f80f3e851114d324c7c9
+hp_readings.cpp 64229796d799364015dabdf04e72d00a1d9f3b46
+hp_writings.cpp 0d5b1c32dfa9ccbc9b4182f48491336888426b19
+Subset: standard 0x30 heat-pump profile, 2400 8E1, 0x5A/0x7A connect,
+two validated 0x02 settings replies before identification, 0x03 room temperature,
+masked 0x41 control with 0x61 acknowledgement and subsequent state readback.
+Supports power, heat/dry/cool/fan/auto, 16-30 C integer target, coarse
+auto/low/medium/high fan, vertical and reported horizontal swing.
+Does not identify exact model number, Mitsubishi Heavy Industries, Lossnay,
+installer mode, 9600-baud-only units, MSZ-A24NA special temperature tables,
+split horizontal vane variants, or CN105 energy/auxiliary services.
+Hardware behavior is not yet verified. CN105 requires its own correctly wired
+connector and appropriate signal-level conversion; auto-detection does not
+determine wiring, swap GPIOs or convert electrical levels.
 
 This component is a new bounded, single-owner UART implementation, using protocol
 mappings from the following upstream sources. It does NOT run the complete upstream
@@ -20,7 +63,11 @@ according to the applicable licenses. All hardware behavior remains unverified.
 
 Supported basic protocol subset:
 TaiSEIA: read registration, SA ID, brand/model, full status; AC writes power,
-mode, target temperature, fan; dehumidifier writes only power and fan level.
+mode, target temperature, fan, swing and optional service controls from the
+included YAML. Dehumidifiers expose power, four fixed fan levels, mode, target
+humidity and optional service controls. Optional services depend on the appliance.
+Matter dehumidifiers expose only power and fan speed; extended functions use
+the ESPHome API or the local portal while Wi-Fi is active.
 S21: F1/G1 basic status, FC/GC optional model code, RH/SH optional temperature,
 D1 power/mode/temperature/fan. Does not implement P1/P2, S403 without S21 support,
 X50A-only protocols, swing/presets, or optional feature negotiation.

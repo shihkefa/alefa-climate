@@ -294,7 +294,7 @@ void replay_attribute_triggers(MatterComponent *component) {
     for (auto *trigger : component->attribute_triggers_) {
       // Startup Matter defaults must not turn the physical aircon off or
       // replace its setpoint. Wait for an actual controller write instead.
-      if (trigger->cluster_id() == 0x0201)
+      if (trigger->cluster_id() == 0x0201 || trigger->cluster_id() == 0x0202)
         continue;
       esp_matter_attr_val_t value;
       esp_err_t err = esp_matter::attribute::get_val(

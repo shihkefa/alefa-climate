@@ -1,28 +1,27 @@
 # ESPHome Native API over Wi-Fi + Matter BLE commissioning into Thread.
 # ESP32-C6 SuperMini, ESP-IDF. No preconfigured Thread dataset.
 # Experimental firmware: USB flash and hardware validation required.
-# UART TX19/RX20. Runtime detection: TaiSEIA 9600 8N1 / S21 2400 8E2.
+# UART TX20/RX19. Runtime detection: TaiSEIA 9600 8N1 / S21 2400 8E2 / CN105 2400 8E1 / X50A 9600 8E1.
 # Requires the correct level shifter and appliance connector; software cannot identify wiring.
 
 substitutions:
   devicename: alefa-climate
   upper_devicename: "Alpha"
-  tx_pin_io: GPIO19
-  rx_pin_io: GPIO20
-  # Replace this placeholder before building a local device image.
-  setup_password: "CHANGE_ME_SETUP_PASSWORD"
+  tx_pin_io: GPIO20
+  rx_pin_io: GPIO19
+  setup_password: "12345678"
 
 esphome:
   name: ${devicename}
   friendly_name: ${upper_devicename}
-  # Share the toolchain cache; delivered AC BINs remain in release-v0.4.3.
+  # Share the toolchain cache; delivered AC BINs remain in historical releases.
   build_path: build/hitachi-c6-pairing
   min_version: 2026.10.1
   comment: "Auto TaiSEIA AC/dehumidifier + Daikin S21 + Matter + return-air temperature"
   name_add_mac_suffix: true
   project:
     name: "alefa.universal-c6"
-    version: "0.6.11"
+    version: "0.6.23"
 
 esp32:
   variant: ESP32C6
@@ -71,22 +70,34 @@ interval:
   - interval: 80ms
     then:
       - lambda: |-
-          // A live appliance handshake is the highest-priority status: green.
-          // Once Matter is paired, blue is used only when the appliance link
-          // is not currently live; red means setup/Wi-Fi without a handshake.
-          // Brightness oscillates so a repeated state remains visible.
+          // Green requires a fresh appliance handshake. Blue represents a
+          // Matter fabric; red is active Wi-Fi/AP only before Thread pairing.
+          // Blend and breathe across simultaneous active states.
           static float phase = 0.0f;
           phase += 0.10f;
           if (phase > 6.2831853f) phase -= 6.2831853f;
           const float brightness = 0.12f + 0.18f * (0.5f + 0.5f * sinf(phase));
-          const int mode = id(appliance).online() ? 1 :
-                           id(matter_bridge).commissioned() ? 2 : 0;
+          const bool paired = id(matter_bridge).commissioned();
+          float colors[3][3];
+          int count = 0;
+          if (id(appliance).online()) {
+            colors[count][0]=0; colors[count][1]=1; colors[count++][2]=0;
+          }
+          if (paired) {
+            colors[count][0]=0; colors[count][1]=0; colors[count++][2]=1;
+          } else if (!esphome::wifi::global_wifi_component->is_disabled()) {
+            colors[count][0]=1; colors[count][1]=0; colors[count++][2]=0;
+          }
+          if (count == 0) { id(status_rgb).turn_off().perform(); return; }
+          const float position = phase / 6.2831853f * count;
+          const int first = int(position) % count, next = (first + 1) % count;
+          const float mix = position - int(position);
           auto call = id(status_rgb).turn_on();
           call.set_transition_length(0);
           call.set_brightness(brightness);
-          if (mode == 2) call.set_rgb(0.0f, 0.15f, 1.0f);
-          else if (mode == 1) call.set_rgb(0.0f, 1.0f, 0.0f);
-          else call.set_rgb(1.0f, 0.0f, 0.0f);
+          call.set_rgb(colors[first][0]*(1-mix)+colors[next][0]*mix,
+                       colors[first][1]*(1-mix)+colors[next][1]*mix,
+                       colors[first][2]*(1-mix)+colors[next][2]*mix);
           call.perform();
 
 # ESPHome integration uses Wi-Fi. Matter independently uses Thread.
@@ -321,8 +332,8 @@ number:
     name: "除濕風速 DH Fan Level"
     appliance_id: appliance
     service: 14
-    min_value: 0
-    max_value: 15
+    min_value: 1
+    max_value: 4
     step: 1
     profile: dehumidifier
 
@@ -335,31 +346,6 @@ select:
     options: [auto, normal, away, boost, baby, sleep, fan, comfort, home, eco]
 
 sensor:
-  - platform: appliance_auto
-    name: "空調運轉電流 AC Current"
-    appliance_id: appliance
-    service: 36
-    divisor: 10
-    unit_of_measurement: A
-    device_class: current
-    state_class: measurement
-    profile: ac
-  - platform: appliance_auto
-    name: "空調運轉電壓 AC Voltage"
-    appliance_id: appliance
-    service: 37
-    unit_of_measurement: V
-    device_class: voltage
-    state_class: measurement
-    profile: ac
-  - platform: appliance_auto
-    name: "空調功率 AC Power"
-    appliance_id: appliance
-    service: 39
-    unit_of_measurement: W
-    device_class: power
-    state_class: measurement
-    profile: ac
   - platform: appliance_auto
     name: "空調累計能耗 AC Energy"
     appliance_id: appliance
@@ -442,4 +428,4 @@ time:
 pairing_portal:
   id: setup_portal
   matter_id: matter_bridge
-  password: ${setup_password}
+

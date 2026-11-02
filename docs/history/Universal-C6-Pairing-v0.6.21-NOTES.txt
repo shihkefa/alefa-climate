@@ -1,0 +1,21 @@
+Alpha Universal C6 v0.6.21 — TX/RX GPIO 對調
+
+ESP32-C6 SuperMini 新版通訊接腳：
+  TX = GPIO20 → 空調／除濕機接口 RX
+  RX = GPIO19 ← 空調／除濕機接口 TX
+  GND          接口 GND（共地）
+
+適用 TaiSEIA、Daikin S21、Mitsubishi Electric CN105 的所有偵測與控制流程。
+此次為固定 GPIO 指派互換；訊號正常／反相偵測仍照原流程。
+接頭各品牌不同，請依該接口定義配線並使用適合的訊號電平轉換。
+
+基於 v0.6.20；本版功能變更只有 TX19/RX20 改成 TX20/RX19。
+AP 密碼 12345678；網頁免登入；ESPHome API 無加密金鑰。
+Matter over Thread、BLE 配對、配對期間及配對後停用 Wi-Fi。
+4 MB／USB 更新；不含 SHT40；累計能耗與滿水回報沿用既有行為。
+
+本次重新編譯並檢查產生的 UART 接腳設定、BIN、來源及發布雜湊。
+功能回歸紀錄沿用 v0.6.20，原版來源與驗證紀錄保留供比對，
+不將前次測試標示為本次重新執行。
+三菱支援子集及各協議限制請讀 BASELINE-CHANGELOG-v0.6.20.txt。
+本次未燒錄實體模組；接線需配合新版 TX20/RX19 更改。

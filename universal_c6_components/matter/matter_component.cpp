@@ -290,7 +290,7 @@ static void event_callback(const ChipDeviceEvent *event, intptr_t arg) {
   case chip::DeviceLayer::DeviceEventType::kCommissioningComplete:
     ESP_LOGI(TAG_EVENT, "Commissioning complete");
     if (global_matter_component != nullptr)
-      global_matter_component->request_wifi_resume_();
+      global_matter_component->request_wifi_pause_();
     break;
   case chip::DeviceLayer::DeviceEventType::kFailSafeTimerExpired:
     ESP_LOGI(TAG_EVENT, "Commissioning failed, fail safe timer expired");
@@ -544,21 +544,24 @@ void MatterComponent::setup() {
 
 void MatterComponent::loop() {
 #ifdef USE_WIFI
-  // The Matter event path normally resumes Wi-Fi. This guard is deliberately
-  // longer than the CHIP fail-safe timer, so a cancelled or unusual
-  // commissioning path cannot leave the ESPHome API offline indefinitely.
-  if (this->wifi_paused_.load() &&
-      static_cast<uint32_t>(millis() - this->wifi_pause_started_ms_) >=
-          180000UL) {
-    ESP_LOGW(TAG, "Matter commissioning Wi-Fi pause timed out; restoring Wi-Fi");
-    this->request_wifi_resume_();
+  // A saved Matter fabric also selects Thread-only operation after reboot,
+  // independently of whether the appliance UART is currently responding.
+  // Keep enforcing the policy if a delayed Wi-Fi setup operation enabled it.
+  if (this->pause_wifi_during_commissioning_ && this->commissioned()) {
+    this->wifi_pause_requested_.store(true);
+    this->apply_wifi_pause_();
   }
 #endif // USE_WIFI
 }
 
 void MatterComponent::request_wifi_pause_() {
 #ifdef USE_WIFI
-  if (!this->pause_wifi_during_commissioning_ || this->wifi_paused_.load())
+  if (!this->pause_wifi_during_commissioning_)
+    return;
+  // Record the desired state immediately on the Matter task. A queued resume
+  // from a previous failed attempt must not interrupt a new PASE session.
+  this->wifi_pause_requested_.store(true);
+  if (this->wifi_paused_.load())
     return;
   if (this->wifi_pause_pending_.exchange(true))
     return;
@@ -571,8 +574,11 @@ void MatterComponent::request_wifi_pause_() {
 
 void MatterComponent::request_wifi_resume_() {
 #ifdef USE_WIFI
-  if (!this->wifi_paused_.load())
+  // Only a failed, unpaired attempt restores setup access. Successful pairing
+  // keeps both AP and station Wi-Fi off until the physical factory reset.
+  if (this->commissioned())
     return;
+  this->wifi_pause_requested_.store(false);
   if (this->wifi_resume_pending_.exchange(true))
     return;
   this->defer([this]() {
@@ -584,27 +590,29 @@ void MatterComponent::request_wifi_resume_() {
 
 void MatterComponent::apply_wifi_pause_() {
 #ifdef USE_WIFI
-  if (!this->pause_wifi_during_commissioning_ || this->wifi_paused_.load())
+  if (!this->pause_wifi_during_commissioning_ || !this->wifi_pause_requested_.load())
     return;
   auto *wifi = wifi::global_wifi_component;
-  if (wifi == nullptr || wifi->is_disabled())
+  if (wifi == nullptr)
     return;
-  wifi->disable();
-  this->wifi_pause_started_ms_ = millis();
-  this->wifi_paused_.store(true);
-  ESP_LOGI(TAG, "Wi-Fi paused during Matter Thread commissioning");
+  const bool was_disabled = wifi->is_disabled();
+  if (!was_disabled)
+    wifi->disable();
+  const bool was_paused = this->wifi_paused_.exchange(true);
+  if (!was_paused || !was_disabled)
+    ESP_LOGI(TAG, "Wi-Fi disabled for Matter Thread commissioning/operation");
 #endif // USE_WIFI
 }
 
 void MatterComponent::apply_wifi_resume_() {
 #ifdef USE_WIFI
-  if (!this->wifi_paused_.load())
+  if (this->commissioned() || this->wifi_pause_requested_.load() || !this->wifi_paused_.load())
     return;
   auto *wifi = wifi::global_wifi_component;
   if (wifi != nullptr)
     wifi->enable();
   this->wifi_paused_.store(false);
-  ESP_LOGI(TAG, "Wi-Fi resumed after Matter Thread commissioning");
+  ESP_LOGI(TAG, "Wi-Fi resumed after unsuccessful Matter commissioning");
 #endif // USE_WIFI
 }
 

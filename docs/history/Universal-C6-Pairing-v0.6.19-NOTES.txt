@@ -1,0 +1,35 @@
+Alpha Universal C6 v0.6.19 — Mitsubishi Electric CN105
+
+新增三菱電機 CN105 標準空調協議，自動識別順序為 TaiSEIA、Daikin S21、
+Mitsubishi CN105，各自測試正常／反相 UART 訊號。這不會交換 TX/RX。
+CN105 使用 2400 baud、8E1，標準 heat-pump profile 0x30。
+有效連線回覆後，必須再取得兩次合法完整空調狀態，才鎖定品牌及啟用控制。
+只有完成新鮮的設備握手與狀態驗證，才符合綠燈條件。
+
+支援開關、冷氣／暖氣／送風／自動／除濕、16–30°C（1°C 步進）、
+自動／低／中／高風速、上下擺風、設備有回報的左右擺風、回風溫度。
+風速為共用介面的三段映射，未另提供 CN105 Quiet／四段完整選單。
+HA ESPHome climate 與控制頁支援上述控制；Matter Thread 提供溫控器、
+風速與上下擺風（控制端 App 是否顯示依其支援）。左右擺風透過 HA／網頁。
+控制封包只設定要求的欄位，切換自動風速不變更電源。
+不同欄位的待送命令會合併；關機會清除先前待送操作。ACK 後讀回實際狀態。
+
+參考來源：xangin/MitsubishiCN105ESPHome 的 YAML 引用
+echavet/MitsubishiCN105ESPHome；對照的來源 blob SHA 與 BSD 授權隨附。
+這是整合到目前單一 UART 管理器的 CN105 子集，不是直接執行上游完整驅動。
+尚未支援三菱重工、Lossnay、9600-only 機型、MSZ-A24NA 特殊溫度表、
+分離左右葉片、安裝者設定，以及 CN105 能耗／其他附加服務。
+品牌標示 Mitsubishi Electric，沒有假造完整冷氣型號。
+
+硬體：ESP32-C6 SuperMini 4MB；TX19 接冷氣 RX、RX20 接冷氣 TX，
+共地，依 CN105 接頭定義配線並使用適合的訊號電平轉換。
+原 TaiSEIA／S21 排線不可直接當作 CN105 排線；GPIO 不可接 5V／12V 訊號。
+如模組先前已鎖定其他協議，需長按 BOOT 約 10 秒後放開，
+清除設備識別、Wi-Fi 及 Matter 配對，再連接三菱設備重新識別與配對。
+
+AP 密碼 12345678；網頁免帳密；ESPHome API 無加密金鑰。
+Matter 仍為 Thread，BLE 配對；配對期間與配對後停用 Wi-Fi。
+USB 更新；無 SHT40；不顯示即時功耗。
+
+本版完成編譯／軟體測試後交付。未替 COM6 燒錄，未以三菱實機驗證動作。
+歷史版本保留；GitHub 韌體發布維持暫停。

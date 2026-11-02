@@ -1,0 +1,11 @@
+Alpha Universal C6 v0.6.15 — 本機網頁免登入
+
+依需求移除本機控制頁的 HTTP Basic Authentication：
+
+- 開啟 `http://alefa-climate-xxxxxx.local/` 或 Wi-Fi IP 後直接進入控制頁。
+- 不再要求輸入 `admin` 帳號或網頁密碼。
+- Wi-Fi 設定熱點密碼仍為 `12345678`；這是無線網路密碼，不是網頁登入密碼。
+- POST 操作仍使用裝置啟動時產生的短期 token，避免頁面外部請求直接修改設定。
+
+本版只顯示空調累計能耗（kWh），並保留除濕機滿水狀態。
+本版已在 HA ESPHome／ESP-IDF 5.5.6 編譯並通過 4MB 分割表尺寸檢查；保留歷史發布檔案。

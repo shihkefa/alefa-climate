@@ -46,8 +46,8 @@ public:
 
   // When enabled, stop ESPHome Wi-Fi after the BLE PASE session starts so the
   // ESP32-C6 radio can complete Thread commissioning with less 2.4 GHz
-  // contention. Wi-Fi is restarted only after Matter commissioning completes
-  // or the commissioning attempt times out.
+  // contention. Keep Wi-Fi off after successful pairing and on later boots;
+  // restore it only after an unsuccessful attempt leaves no Matter fabric.
   void set_pause_wifi_during_commissioning(bool value) {
     this->pause_wifi_during_commissioning_ = value;
   }
@@ -137,10 +137,10 @@ private:
   std::atomic<bool> pairing_open_{false};
   std::atomic<bool> ready_{false};
   std::atomic<bool> wifi_paused_{false};
+  std::atomic<bool> wifi_pause_requested_{false};
   std::atomic<bool> wifi_pause_pending_{false};
   std::atomic<bool> wifi_resume_pending_{false};
   bool pause_wifi_during_commissioning_{false};
-  uint32_t wifi_pause_started_ms_{0};
   void apply_wifi_pause_();
   void apply_wifi_resume_();
   void generate_commissioning_codes_();

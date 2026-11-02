@@ -2,6 +2,7 @@
 #include "esphome/components/appliance_auto/appliance_auto.h"
 #include "portal_ui.h"
 #include "esphome/components/wifi/wifi_component.h"
+#include "esphome/components/network/util.h"
 #include "esphome/core/application.h"
 #include "esphome/core/hal.h"
 #include "esphome/core/log.h"
@@ -9,9 +10,21 @@
 #include <qrcodegen.h>
 #include <cstdio>
 #include <cstdlib>
+#include <cerrno>
+#include <climits>
 
 namespace esphome::pairing_portal {
 static const char *const TAG = "pairing_portal";
+
+static std::string current_ip() {
+  for (const auto &ip : network::get_ip_addresses()) {
+    if (!ip.is_set()) continue;
+    char buffer[network::IP_ADDRESS_BUFFER_SIZE];
+    ip.str_to(buffer);
+    return buffer;
+  }
+  return {};
+}
 
 static std::string json_quote(const std::string &value) {
   std::string result = "\"";
@@ -47,7 +60,7 @@ void PairingPortal::setup() {
     wifi->set_ap_timeout(0);
     if (wifi->is_disabled()) wifi->enable();
   }
-  ESP_LOGI(TAG, "Setup: http://192.168.4.1/ (AP) or device Wi-Fi IP; username admin");
+  ESP_LOGI(TAG, "Setup: http://192.168.4.1/ (AP) or device Wi-Fi IP; web login disabled");
   ESP_LOGI(TAG, "Local URL: http://%s.local/", hostname_.c_str());
 }
 
@@ -95,20 +108,11 @@ void PairingPortal::loop() {
     setup_override_.store(false);
     wifi->set_ap_timeout(0);
   }
-  // ESPHome closes its AP automatically after Wi-Fi connects. If the user
-  // commissions Thread without configuring Wi-Fi, stop the AP after pairing.
-  // AP fallback is disabled in YAML, so a later router outage cannot expose it.
-  if (matter_->commissioned() && !setup_override_.load() &&
-      wifi->is_ap_active()) {
-    const bool reconnect = wifi->has_sta();
+  // Pairing selects Thread-only operation, including when station credentials
+  // were saved before commissioning. Do not restart either Wi-Fi interface.
+  if (matter_->commissioned() && !wifi->is_disabled()) {
     wifi->disable();
-    if (reconnect) {
-      // With no YAML station, start() must load the stable provisioned-network
-      // preference, just as it does on boot. Keep the saved credentials in NVS.
-      wifi->clear_sta();
-      wifi->enable();
-    }
-    ESP_LOGI(TAG, "Thread commissioned; setup access point stopped");
+    ESP_LOGI(TAG, "Thread commissioned; Wi-Fi disabled until physical reset");
   }
 }
 
@@ -134,10 +138,6 @@ bool PairingPortal::canHandle(AsyncWebServerRequest *request) const {
 }
 
 void PairingPortal::handleRequest(AsyncWebServerRequest *request) {
-  if (!request->authenticate("admin", password_.c_str())) {
-    request->requestAuthentication();
-    return;
-  }
   char url[AsyncWebServerRequest::URL_BUF_SIZE];
   auto path = request->url_to(url);
   if (path == "/wifi" || path == "/pairing" || path == "/control") {
@@ -155,21 +155,30 @@ void PairingPortal::handleRequest(AsyncWebServerRequest *request) {
       const auto service_text = request->arg("service");
       const auto value_text = request->arg("value");
       char *end = nullptr;
+      errno = 0;
       const long service = service_text.empty() ? -1 : std::strtol(service_text.c_str(), &end, 10);
-      if (!service_text.empty() && (end == service_text.c_str() || *end != '\0')) {
+      if (!service_text.empty() && (end == service_text.c_str() || *end != '\0' || errno == ERANGE || service < -1 || service > 127)) {
         request->send(400, "text/plain", "Invalid service"); return;
       }
       end = nullptr;
+      errno = 0;
       const long value = value_text.empty() ? -1 : std::strtol(value_text.c_str(), &end, 10);
-      if (value_text.empty() || end == value_text.c_str() || *end != '\0') {
+      if (value_text.empty() || end == value_text.c_str() || *end != '\0' || errno == ERANGE || value < 0 || value > 65534) {
         request->send(400, "text/plain", "Invalid value"); return;
       }
       if (appliance_auto::global_appliance == nullptr ||
-          !appliance_auto::global_appliance->portal_control(command, int(service), int(value))) {
+          !appliance_auto::global_appliance->portal_ready() ||
+          !appliance_auto::global_appliance->validate_portal_control_(command, int(service), int(value))) {
         request->send(409, "text/plain", "Appliance is not ready or command is not supported");
         return;
       }
-      request->send(200, "application/json", "{\"ok\":true}");
+      // The HTTP task only validates immutable profile/ranges and the atomic
+      // readiness flag. All mutable command/UART state belongs to the main loop.
+      this->defer([command, service, value]() {
+        if (!appliance_auto::global_appliance->portal_control(command, int(service), int(value)))
+          ESP_LOGW(TAG, "Control discarded: appliance disconnected before execution");
+      });
+      request->send(202, "application/json", "{\"ok\":true,\"queued\":true}");
       return;
     }
     // Network changes on a paired device require physical presence (10-second
@@ -207,6 +216,7 @@ void PairingPortal::handleRequest(AsyncWebServerRequest *request) {
   if (path == "/config") {
     std::string config = "{\"name\":" + json_quote(hostname_);
     config += ",\"url\":" + json_quote("http://" + hostname_ + ".local/");
+    config += ",\"ip\":" + json_quote(current_ip());
     config += ",\"token\":" + json_quote(csrf_);
     config += ",\"manual_code\":" + json_quote(pairing_visible_() ? matter_->manual_code() : "");
     config += "}";
@@ -240,6 +250,7 @@ void PairingPortal::handleRequest(AsyncWebServerRequest *request) {
     status += wifi_connected_.load() ? "true" : "false";
     status += ",\"wifi_paused\":";
     status += matter_->wifi_paused() ? "true" : "false";
+    status += ",\"ip\":" + json_quote(current_ip());
     status += ",\"appliance\":" + appliance_auto::global_appliance->status_json() + "}";
     auto *response = request->beginResponse(200, "application/json", status);
     response->addHeader("Cache-Control", "no-store");

@@ -26,18 +26,20 @@
 <div class="control-item"><span class="control-label">電源</span><div class="control-buttons"><button type="button" class="control-btn" id="ac-power">關閉</button></div></div>
 <div class="control-item"><label class="control-label" for="ac-mode">模式</label><select class="control-select" id="ac-mode"><option value="0">關閉</option><option value="1">自動</option><option value="3">冷氣</option><option value="4">暖氣</option><option value="7">送風</option><option value="8">除濕</option></select></div>
 <div class="control-item"><label class="control-label" for="ac-target">目標溫度 <span class="control-value" id="ac-target-value">—</span></label><input class="control-range" id="ac-target" type="range" min="16" max="30" step="1" value="24"></div>
+<div class="control-item"><span class="control-label">累計能耗 <span class="control-value" id="ac-energy-kwh">— kWh</span></span><p class="environment-note">由空調回報的累計用電量。</p></div>
 <div class="control-item"><span class="control-label">風速</span><div class="control-buttons" id="ac-fan"><button type="button" class="control-btn" data-fan="0">自動</button><button type="button" class="control-btn" data-fan="1">低</button><button type="button" class="control-btn" data-fan="2">中</button><button type="button" class="control-btn" data-fan="3">高</button></div></div>
 <div class="control-item"><span class="control-label">擺風</span><div class="control-buttons"><button type="button" class="control-btn" id="ac-vertical">上下擺風</button><button type="button" class="control-btn" id="ac-horizontal">左右擺風</button></div></div>
-<div class="control-item"><span class="control-label">空調服務</span><div class="control-buttons"><button type="button" class="control-btn" data-service="5">睡眠</button><button type="button" class="control-btn" data-service="8">清淨</button><button type="button" class="control-btn" data-service="23">防霉</button><button type="button" class="control-btn" data-service="24">清潔</button><button type="button" class="control-btn" data-service="26">強力</button><button type="button" class="control-btn" data-service="27">節能</button><button type="button" class="control-btn" data-service="30">蜂鳴器</button><button type="button" class="control-btn" data-service="32">保濕</button><button type="button" class="control-btn" data-service="57">防凍</button></div></div>
+<div class="control-item"><span class="control-label">空調服務</span><div class="control-buttons"><button type="button" class="control-btn" data-service="5">睡眠</button><button type="button" class="control-btn" data-service="8">清淨</button><button type="button" class="control-btn" data-service="23">防霉</button><button type="button" class="control-btn" data-service="24">清潔</button><button type="button" class="control-btn" data-service="26">強力</button><button type="button" class="control-btn" data-service="27">節能</button><button type="button" class="control-btn" data-service="30">蜂鳴器</button><button type="button" class="control-btn" data-service="32">保濕</button><button type="button" class="control-btn" data-service="57">結霜清洗</button></div></div>
 <div class="control-item"><span class="control-label">定時器（分鐘）</span><div class="control-buttons"><label class="control-label">睡眠 <input class="control-range" data-service="6" type="range" min="0" max="1440" step="1" value="0"></label><label class="control-label">開機 <input class="control-range" data-service="11" type="range" min="0" max="1440" step="1" value="0"></label><label class="control-label">關機 <input class="control-range" data-service="12" type="range" min="0" max="1440" step="1" value="0"></label></div></div>
 </div>
 <div id="dh-controls" class="control-grid" hidden>
 <div class="control-item"><span class="control-label">電源</span><div class="control-buttons"><button type="button" class="control-btn" id="dh-power">關閉</button></div></div>
-<div class="control-item"><span class="control-label">風速</span><div class="control-buttons" id="dh-fan"><button type="button" class="control-btn" data-fan="0">自動</button><button type="button" class="control-btn" data-fan="1">低</button><button type="button" class="control-btn" data-fan="2">中</button><button type="button" class="control-btn" data-fan="3">高</button><button type="button" class="control-btn" data-fan="4">最高</button></div></div>
+<div class="control-item"><span class="control-label">風速</span><div class="control-buttons" id="dh-fan"><button type="button" class="control-btn" data-fan="1">低</button><button type="button" class="control-btn" data-fan="2">中</button><button type="button" class="control-btn" data-fan="3">高</button><button type="button" class="control-btn" data-fan="4">最高</button></div></div>
 <div class="control-item"><label class="control-label" for="dh-mode">除濕模式</label><select class="control-select" id="dh-mode"><option value="0">自動</option><option value="1">一般</option><option value="2">離家</option><option value="3">強力</option><option value="4">嬰兒</option><option value="5">睡眠</option><option value="6">送風</option><option value="7">舒適</option><option value="8">居家</option><option value="9">節能</option></select></div>
-<div class="control-item"><label class="control-label" for="dh-humidity">目標濕度 <span class="control-value" id="dh-humidity-value">—</span></label><input class="control-range" id="dh-humidity" data-service="3" type="range" min="30" max="80" step="1" value="50"></div>
+<div class="control-item"><label class="control-label" for="dh-humidity">目標濕度 <span class="control-value" id="dh-humidity-value">—</span></label><input class="control-range" id="dh-humidity" data-service="3" type="range" min="40" max="70" step="1" value="50"></div>
 <div class="control-item"><label class="control-label" for="dh-intensity">除濕強度 <span class="control-value" id="dh-intensity-value">—</span></label><input class="control-range" id="dh-intensity" data-service="4" type="range" min="0" max="15" step="1" value="0"></div>
-<div class="control-item"><span class="control-label">除濕機服務</span><div class="control-buttons"><button type="button" class="control-btn" data-service="8">自動</button><button type="button" class="control-btn" data-service="19">防霉</button><button type="button" class="control-btn" data-service="20">濕度通知</button><button type="button" class="control-btn" data-service="22">鎖定</button><button type="button" class="control-btn" data-service="24">蜂鳴器</button><button type="button" class="control-btn" data-service="41">PM2.5</button></div></div>
+<div class="control-item"><span class="control-label">滿水狀態</span><span class="pill" id="dh-tank-pill"><i class="dot"></i><span id="dh-tank-value">等待回報</span></span><p class="environment-note">除濕機水箱滿水時會顯示警示。</p></div>
+<div class="control-item"><span class="control-label">除濕機服務</span><div class="control-buttons"><button type="button" class="control-btn" data-service="8">自動風量</button><button type="button" class="control-btn" data-service="19">防霉</button><button type="button" class="control-btn" data-service="20">濕度通知</button><button type="button" class="control-btn" data-service="22">鎖定</button><button type="button" class="control-btn" data-service="24">蜂鳴器</button><button type="button" class="control-btn" data-service="41">PM2.5</button></div></div>
 </div>
 <p id="control-result" class="notice" role="status" hidden></p><p class="control-note">控制指令只會在設備已完成通訊握手且顯示「已連線」時送出；頁面會依空調或除濕機自動切換。</p>
 </section>
@@ -47,7 +49,7 @@
 <div id="pair-state" class="pair-state"><div class="state-icon loading" id="pair-icon" aria-hidden="true">◎</div><p class="state-title" id="pair-title">正在讀取裝置</p><p class="state-copy" id="pair-copy">配對資訊會在服務啟動後顯示。</p></div>
 <button class="btn secondary pair-action" type="button" id="reopen-pairing" hidden>重新開啟配對</button>
 <p class="hint" id="pair-hint"><strong>使用同一支手機？</strong>先記下手動碼，在 Apple Home、Google Home 或 HA App 新增 Matter 裝置。需要可用的 Thread Border Router。配對完成後 Wi-Fi 會停用。</p>
-<details><summary>Thread 配對完成後還能使用 Wi-Fi 嗎？</summary><p>不能。Thread 配對完成後，裝置會停用 Wi-Fi，ESPHome 與此設定頁也會暫時無法連線。</p><p>若要重新設定，請長按 BOOT 約 10 秒清除 Wi-Fi 與 Matter 配對，再重新配網與配對。</p><p>已配對裝置若要加入其他 Matter 平台，請使用原平台的分享功能。</p></details>
+<details><summary>Thread 配對完成後還能使用 Wi-Fi 嗎？</summary><p>不能。Thread 配對完成後，裝置會停用 Wi-Fi，ESPHome 與此設定頁也會暫時無法連線。</p><p>若要重新設定，請長按 BOOT 約 10 秒後放開，清除 Wi-Fi 與 Matter 配對，再重新配網與配對。</p><p>已配對裝置若要加入其他 Matter 平台，請使用原平台的分享功能。</p></details>
 </section>
 <div class="stack">
 <section class="card"><div class="card-head"><span class="step">02</span><div><h2>連接家中 Wi-Fi</h2><p class="caption">讓 HA 的 ESPHome 整合找到這台裝置</p></div><span class="tag">2.4 GHz</span></div>
@@ -58,56 +60,80 @@
 
 </div>
 </div>
-<section class="address"><div class="address-icon" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none"><path d="m3 11 9-8 9 8M6 10v10h12V10M10 20v-7h4v7" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/></svg></div><div class="address-content"><p class="address-label">連上家中 Wi-Fi 後，以此網址開啟</p><a class="address-url" id="local-url">正在取得裝置網址…</a></div><button class="btn address-copy" type="button" id="copy-url" disabled>複製網址</button></section>
+<section class="address"><div class="address-icon" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none"><path d="m3 11 9-8 9 8M6 10v10h12V10M10 20v-7h4v7" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/></svg></div><div class="address-content"><p class="address-label">連上家中 Wi-Fi 後，以此網址開啟</p><a class="address-url" id="local-url">正在取得裝置網址…</a><p class="address-label">本機 IP：<code id="local-ip">讀取中</code></p></div><button class="btn address-copy" type="button" id="copy-url" disabled>複製網址</button></section>
 <footer class="foot"><p>手機或電腦需與裝置在同一區域網路。<br>連接設定熱點時，也可使用 <a href="http://192.168.4.1/">192.168.4.1</a>。</p><p class="foot-right">Alpha · ESP32-C6 · 4 MB</p></footer>
 </main>
 </div><div id="toast" class="toast" role="status" hidden></div>
 <script>
 (()=>{'use strict';
 const $=id=>document.getElementById(id);
-let config=null,lastOpen=false,busy=false,toastTimer;
+let config=null,lastOpen=false,busy=false,controlBusy=false,controlReady=false,refreshBusy=false,toastTimer;
 function toast(text){$('toast').textContent=text;$('toast').hidden=false;clearTimeout(toastTimer);toastTimer=setTimeout(()=>$('toast').hidden=true,3000)}
 async function copy(text){if(!text)return;try{if(navigator.clipboard&&window.isSecureContext)await navigator.clipboard.writeText(text);else{const t=document.createElement('textarea');t.value=text;t.style.position='fixed';t.style.opacity='0';document.body.append(t);t.select();if(!document.execCommand('copy'))throw Error();t.remove()}toast('已複製')}catch(e){toast('無法自動複製，請選取文字後複製')}}
 function toggle(input,button){const show=$(input).type==='password';$(input).type=show?'text':'password';$(button).textContent=show?'隱藏':'顯示';$(button).setAttribute('aria-pressed',String(show))}
-async function json(path,options){const r=await fetch(path,{cache:'no-store',...options});if(!r.ok){const text=await r.text();throw Error(r.status===403?'設定未開放；如需重新設定，請長按 BOOT 約 10 秒清除配對後重試。':text||'裝置暫時無法回應')}return r.json()}
-function setConfig(c){config=c;$('local-url').textContent=c.url;$('local-url').href=c.url;$('copy-url').disabled=false;$('manual-code').textContent=c.manual_code}
+async function json(path,options,retry=true){
+  const abort=new AbortController(),timeout=setTimeout(()=>abort.abort(),8000);
+  try{const r=await fetch(path,{cache:'no-store',...options,signal:abort.signal});
+    if(r.status===403&&retry&&options?.body instanceof URLSearchParams){setConfig(await json('/config'));options.body.set('token',config.token);return await json(path,options,false)}
+    if(!r.ok){const text=await r.text();throw Error(r.status===403?'請重新整理頁面；已完成 Thread 配對時，須長按 BOOT 約 10 秒後放開才能重新設定。':text||'裝置暫時無法回應')}
+    return await r.json();
+  }finally{clearTimeout(timeout)}
+}
+function setConfig(c){config=c;$('local-url').textContent=c.url;$('local-url').href=c.url;$('local-ip').textContent=c.ip||'尚未取得';$('copy-url').disabled=false;$('manual-code').textContent=c.manual_code}
 function renderEnvironment(data,offline=false){if(data)$('return-air-card').hidden=data.type!=='air_conditioner';const t=data?.return_air_temperature,valid=!offline&&data?.online&&Number.isFinite(t);$('sensor-temperature').textContent=valid?t.toFixed(1):'—';$('sensor-pill').classList.toggle('good',valid);$('sensor-status').textContent=offline||data?.online===false?'連線中斷':valid?'空調已回報':'等待空調回報'}
-function renderAppliance(a){if(!a)return;const labels={reset_required:'需要重設配對',starting:'準備中',detecting:'辨識中',connected:'已連線',no_response:'未收到回應',profile_mismatch:'設備已更換',identified_restarting:'辨識完成，重新啟動中',uart_error:'通訊埠異常',storage_error:'儲存失敗'};$('appliance-title').textContent=a.type==='dehumidifier'?'除濕機':a.type==='air_conditioner'?'空調':'正在辨識設備';$('appliance-status').textContent=labels[a.status]||a.status;$('appliance-pill').classList.toggle('good',a.online);$('appliance-info').textContent=[a.protocol,a.brand||'品牌未回報',a.model||'型號未回報'].join(' · ');$('appliance-note').textContent=(a.status==='profile_mismatch'||a.status==='reset_required')?'設備類型變更或保留了舊版配對。請先在原平台移除裝置，再按住 BOOT 10 秒重設及重新配對。':a.online?'已完成通訊握手。可繼續 Matter 配對或連接 Wi-Fi。':'請確認通訊線與設備電源。未通過辨識時不會送出控制指令。'}
+function renderAppliance(a){if(!a)return;const labels={reset_required:'需要重設配對',starting:'準備中',detecting:'辨識中',connected:'已連線',no_response:'未收到回應',profile_mismatch:'設備已更換',identified_restarting:'辨識完成，重新啟動中',uart_error:'通訊埠異常',storage_error:'儲存失敗'};$('appliance-title').textContent=a.type==='dehumidifier'?'除濕機':a.type==='air_conditioner'?'空調':'正在辨識設備';$('appliance-status').textContent=labels[a.status]||a.status;$('appliance-pill').classList.toggle('good',a.online);$('appliance-info').textContent=[a.protocol,a.brand||'品牌未回報',a.model||'型號未回報'].join(' · ');$('appliance-note').textContent=(a.status==='profile_mismatch'||a.status==='reset_required')?'設備類型變更或保留了舊版配對。請先在原平台移除裝置，再按住 BOOT 10 秒後放開，重設及重新配對。':a.online?'已完成通訊握手。可繼續 Matter 配對或連接 Wi-Fi。':'請確認通訊線與設備電源。未通過辨識時不會送出控制指令。'}
 function serviceValue(a,id){const v=a?.services?.[String(id)];return v==null?null:Number(v)}
 function markGroup(root,value){if(!root)return;root.querySelectorAll('[data-fan]').forEach(b=>b.classList.toggle('active',Number(b.dataset.fan)===Number(value)))}
-function markServices(root,a,ids){if(!root)return;ids.forEach(id=>{const v=serviceValue(a,id);root.querySelectorAll('[data-service="'+id+'"]').forEach(b=>b.classList.toggle('active',v!==null&&v!==0))})}
+function serviceWritable(a,id){return Array.isArray(a?.writable_services)?a.writable_services.includes(Number(id)):serviceValue(a,id)!==null}
+function switchValue(a,id){const v=serviceValue(a,id);if(v===null)return null;const inverted=a?.type==='air_conditioner'?Number(id)===30:Number(id)===24;return inverted?v===0:v!==0}
+function swingValue(a,horizontal){const direct=a?.[horizontal?'horizontal_swing':'vertical_swing'];if(direct!==null&&direct!==undefined)return direct?1:0;const level=serviceValue(a,horizontal?17:15);if(level!==null)return level===0?1:0;const flag=serviceValue(a,horizontal?16:14);return flag===null?null:flag!==0?1:0}
+function markServices(root,a,ids){if(!root)return;ids.forEach(id=>{const v=switchValue(a,id),available=serviceWritable(a,id);root.querySelectorAll('[data-service="'+id+'"]').forEach(b=>{b.classList.toggle('active',v===true);b.title=!available?'設備尚未宣告此功能可控制':v===null?'功能可控制，狀態尚未回報':'';b.disabled=controlBusy||!available})})}
 function renderControls(a){
   const visible=!!a&&a.online&&(a.type==='air_conditioner'||a.type==='dehumidifier');
-  $('device-control').hidden=!visible;if(!visible)return;
+  controlReady=visible;$('device-control').hidden=!visible;if(!visible)return;
   const ac=a.type==='air_conditioner';$('ac-controls').hidden=!ac;$('dh-controls').hidden=ac;
   $('device-control-title').textContent=ac?'空調控制':'除濕機控制';
   $('device-control-caption').textContent=ac?'空調裝置與 TaiSEIA 服務實體':'除濕機裝置與 TaiSEIA 服務實體';
   const root=$(ac?'ac-controls':'dh-controls');
+  root.querySelectorAll('button,input,select').forEach(el=>el.disabled=controlBusy);
+  const tai=a.protocol==='TaiSEIA';
+  if(ac){
+    const cn=a.protocol==='Mitsubishi CN105',x50=a.protocol==='Daikin X50A';
+    $('device-control-caption').textContent=tai?'空調裝置與 TaiSEIA 服務實體':cn?'三菱電機 CN105 空調；擺風依設備回報提供':x50?'大金 X50A 空調；上下擺風依設備回報提供':'大金 S21 基本控制；擺風及附加服務尚未支援';
+    ['ac-vertical','ac-horizontal'].forEach(id=>{const horizontal=id==='ac-horizontal',declared=a[horizontal?'horizontal_swing_available':'vertical_swing_available'];const available=typeof declared==='boolean'?declared:serviceWritable(a,horizontal?16:14)||serviceWritable(a,horizontal?17:15);$(id).disabled=controlBusy||!(tai||cn||x50)||!available;$(id).title=available?'':'設備尚未宣告此擺風功能可控制'});
+    root.querySelectorAll('[data-service]').forEach(el=>el.disabled=controlBusy||!tai||!serviceWritable(a,el.dataset.service));
+    if(x50&&(a.mode===7||a.mode===8)){$('ac-target').disabled=true;$('ac-target').title='X50A 送風／除濕模式不設定目標溫度'}else{$('ac-target').title=''}
+  }
+  if(a.beeper_available)$('device-control-caption').textContent+='；蜂鳴器於握手後自動開啟一次，之後可手動調整';
   const power=$(ac?'ac-power':'dh-power');power.classList.toggle('active',!!a.power);power.textContent=a.power?'開啟':'關閉';
   markGroup($(ac?'ac-fan':'dh-fan'),ac?(a.speed===0?0:a.speed<=2?1:a.speed===3?2:3):a.speed);
   if(ac){
     $('ac-mode').value=String(a.mode);
-    const target=Number(a.target);if(Number.isFinite(target)&&target>=16&&target<=30){$('ac-target').value=String(Math.round(target));$('ac-target-value').textContent=Math.round(target)+' °C'}
-    $('ac-vertical').classList.toggle('active',serviceValue(a,14)>0);$('ac-horizontal').classList.toggle('active',serviceValue(a,16)>0);
-    [6,11,12].forEach(id=>{const v=serviceValue(a,id);const input=root.querySelector('[data-service="'+id+'"]');if(v!==null&&input)input.value=String(v)});
+    const energy=a.energy_raw;$('ac-energy-kwh').textContent=typeof energy==='number'&&Number.isFinite(energy)?(energy/10).toFixed(1)+' kWh':'— kWh';
+    const target=Number(a.target);if(document.activeElement!==$('ac-target')&&Number.isFinite(target)&&target>=16&&target<=30){$('ac-target').value=String(Math.round(target));$('ac-target-value').textContent=Math.round(target)+' °C'}
+    $('ac-vertical').classList.toggle('active',swingValue(a,false)===1);$('ac-horizontal').classList.toggle('active',swingValue(a,true)===1);
+    [6,11,12].forEach(id=>{const v=serviceValue(a,id);const input=root.querySelector('[data-service="'+id+'"]');if(input){if(v!==null&&document.activeElement!==input)input.value=String(v);let output=input.parentNode.querySelector('output');if(!output){output=document.createElement('output');input.parentNode.append(output)}output.textContent=v===null?' —':' '+input.value+' 分鐘'}});
     markServices(root,a,[5,8,23,24,26,27,30,32,57]);
+    if(!tai)root.querySelectorAll('[data-service]').forEach(el=>el.disabled=true);
   }else{
-    const mode=serviceValue(a,1);if(mode!==null)$('dh-mode').value=String(mode);
-    [3,4].forEach(id=>{const v=serviceValue(a,id);const input=root.querySelector('[data-service="'+id+'"]');if(v!==null&&input)input.value=String(v);const out=$(id===3?'dh-humidity-value':'dh-intensity-value');if(v!==null)out.textContent=String(v)+(id===3?' %':'')});
+    const tank=a.tank_full!==null&&a.tank_full!==undefined?Number(a.tank_full):serviceValue(a,10),tankKnown=tank!==null&&Number.isFinite(tank);$('dh-tank-value').textContent=!tankKnown?'等待回報':tank?'水箱已滿':'水箱正常';$('dh-tank-pill').classList.toggle('good',tankKnown&&!tank);
+    const mode=serviceValue(a,1);$('dh-mode').disabled=controlBusy||!serviceWritable(a,1);if(mode!==null)$('dh-mode').value=String(mode);
+    [3,4].forEach(id=>{const v=serviceValue(a,id);const input=root.querySelector('[data-service="'+id+'"]');if(input){input.disabled=controlBusy||!serviceWritable(a,id);if(v!==null&&document.activeElement!==input)input.value=String(v)}const out=$(id===3?'dh-humidity-value':'dh-intensity-value');out.textContent=v===null?'—':String(v)+(id===3?' %':'')});
     markServices(root,a,[8,19,20,22,24,41]);
   }
 }
 async function sendControl(command,value,service=-1){
-  if(!config||busy)return;
+  if(!config||busy||controlBusy||!controlReady)return;
+  controlBusy=true;document.querySelectorAll('#device-control button,#device-control input,#device-control select').forEach(el=>el.disabled=true);
   const body=new URLSearchParams({token:config.token,command,value:String(value)});if(service>=0)body.set('service',String(service));
-  try{await json('/control',{method:'POST',body});$('control-result').className='notice success';$('control-result').textContent='指令已送出，等待設備回報。'}catch(e){$('control-result').className='notice error';$('control-result').textContent=e.message}
-  $('control-result').hidden=false;setTimeout(refresh,350);setTimeout(()=>{$('control-result').hidden=true},2500)
+  try{await json('/control',{method:'POST',body});$('control-result').className='notice success';$('control-result').textContent='指令已排入佇列，等待設備回報。'}catch(e){$('control-result').className='notice error';$('control-result').textContent=e.message}
+  controlBusy=false;$('control-result').hidden=false;await refresh();setTimeout(refresh,350);setTimeout(()=>{$('control-result').hidden=true},2500)
 }
-function render(s){renderAppliance(s.appliance);renderControls(s.appliance);$('wifi-status').textContent='Wi-Fi：'+(s.wifi?'已連線':'尚未連線');$('matter-status').textContent='Matter：'+(s.paired?'已配對':s.open?'可配對':'尚未配對');$('wifi-pill').classList.toggle('good',s.wifi);$('matter-pill').classList.toggle('good',s.paired);$('wifi-lock').hidden=!s.paired||s.setup;$('wifi-fields').disabled=busy||!config||(s.paired&&!s.setup);$('reopen-pairing').hidden=s.paired||s.open||!s.ready;$('qr-block').hidden=!s.open;$('pair-state').hidden=s.open;$('pair-hint').hidden=s.paired;
-if(s.open){if(!lastOpen)$('qr-image').src='/matter/qr.svg?t='+Date.now()}else{$('qr-image').removeAttribute('src');$('manual-code').textContent='';$('pair-icon').classList.toggle('loading',!s.ready);$('pair-icon').textContent=s.paired?'✓':s.ready?'↻':'◎';$('pair-title').textContent=s.paired?'已加入 Matter 網路':s.ready?'配對時間已結束':'等待設備辨識與配對服務';$('pair-copy').textContent=s.paired?'Thread 配對已完成，Wi-Fi 已停用。若要重新設定，請長按 BOOT 約 10 秒清除 Wi-Fi 與 Matter 配對。':s.ready?'重新開啟配對，即可顯示這台裝置的 QR Code。':'接通設備電源後會先辨識通訊協定；辨識成功後自動啟動配對。'}lastOpen=s.open}
-async function refresh(){try{const s=await json('/status');if(!config||(s.open&&!lastOpen))setConfig(await json('/config'));render(s);renderEnvironment(s.appliance);$('connection-note').hidden=true}catch(e){renderEnvironment(null,true);$('connection-note').hidden=false;$('connection-note').textContent='目前無法連到裝置。若已儲存 Wi-Fi，請接回家中網路，再開啟下方 .local 網址。'}}
+function render(s){renderAppliance(s.appliance);renderControls(s.appliance);if(s.ip)$('local-ip').textContent=s.ip;else if(config?.ip)$('local-ip').textContent=config.ip;$('wifi-status').textContent='Wi-Fi：'+(s.wifi?'已連線':'尚未連線');$('matter-status').textContent='Matter：'+(s.paired?'已配對':s.open?'可配對':'尚未配對');$('wifi-pill').classList.toggle('good',s.wifi);$('matter-pill').classList.toggle('good',s.paired);$('wifi-lock').hidden=!s.paired||s.setup;$('wifi-fields').disabled=busy||!config||(s.paired&&!s.setup);$('reopen-pairing').hidden=s.paired||s.open||!s.ready;$('qr-block').hidden=!s.open;$('pair-state').hidden=s.open;$('pair-hint').hidden=s.paired;
+if(s.open){if(!lastOpen)$('qr-image').src='/matter/qr.svg?t='+Date.now()}else{$('qr-image').removeAttribute('src');$('manual-code').textContent='';$('pair-icon').classList.toggle('loading',!s.ready);$('pair-icon').textContent=s.paired?'✓':s.ready?'↻':'◎';$('pair-title').textContent=s.paired?'已加入 Matter 網路':s.ready?'配對時間已結束':'等待設備辨識與配對服務';$('pair-copy').textContent=s.paired?'Thread 配對已完成，Wi-Fi 已停用。若要重新設定，請長按 BOOT 約 10 秒後放開，清除 Wi-Fi 與 Matter 配對。':s.ready?'重新開啟配對，即可顯示這台裝置的 QR Code。':'接通設備電源後會先辨識通訊協定；辨識成功後自動啟動配對。'}lastOpen=s.open}
+async function refresh(){if(refreshBusy)return;refreshBusy=true;try{const s=await json('/status');if(!config||(s.open&&!lastOpen))setConfig(await json('/config'));render(s);renderEnvironment(s.appliance);$('connection-note').hidden=true}catch(e){config=null;lastOpen=false;renderControls(null);renderEnvironment(null,true);$('wifi-fields').disabled=true;$('qr-block').hidden=true;$('connection-note').hidden=false;$('connection-note').textContent='目前無法連到裝置。若已儲存 Wi-Fi，請接回家中網路；Thread 配對完成後 Wi-Fi 會停用。'}finally{refreshBusy=false}}
 $('show-password').onclick=()=>toggle('psk','show-password');$('copy-url').onclick=()=>copy(config?.url);$('copy-manual').onclick=()=>copy(config?.manual_code);
-$('wifi-form').onsubmit=async e=>{e.preventDefault();if(!config||busy)return;const ssid=$('ssid').value,psk=$('psk').value;const bytes=v=>new TextEncoder().encode(v).length;if(bytes(ssid)>32||bytes(psk)>63||(psk&&bytes(psk)<8)){toast('名稱最多 32 bytes；密碼為 8–63 bytes。');return}busy=true;$('wifi-fields').disabled=true;$('save-wifi').textContent='正在儲存…';const body=new URLSearchParams({token:config.token,ssid,psk});try{await json('/wifi',{method:'POST',body});$('psk').value='';$('wifi-result').className='notice success';$('wifi-result').textContent='設定已儲存。連線成功後熱點會關閉；Thread 配對完成後 Wi-Fi 會停用。若要重新配網，請長按 BOOT 約 10 秒清除配對後重新設定。'}catch(e){$('wifi-result').className='notice error';$('wifi-result').textContent=e.message}finally{busy=false;$('wifi-result').hidden=false;$('save-wifi').textContent='儲存並連線 →';refresh()}};
+$('wifi-form').onsubmit=async e=>{e.preventDefault();if(!config||busy)return;const ssid=$('ssid').value,psk=$('psk').value;const bytes=v=>new TextEncoder().encode(v).length;if(bytes(ssid)>32||bytes(psk)>63||(psk&&bytes(psk)<8)){toast('名稱最多 32 bytes；密碼為 8–63 bytes。');return}busy=true;$('wifi-fields').disabled=true;$('save-wifi').textContent='正在儲存…';const body=new URLSearchParams({token:config.token,ssid,psk});try{await json('/wifi',{method:'POST',body});$('psk').value='';$('wifi-result').className='notice success';$('wifi-result').textContent='設定已儲存。連線成功後熱點會關閉；Thread 配對完成後 Wi-Fi 會停用。若要重新配網，請長按 BOOT 約 10 秒後放開，清除配對後重新設定。'}catch(e){$('wifi-result').className='notice error';$('wifi-result').textContent=e.message}finally{busy=false;$('wifi-result').hidden=false;$('save-wifi').textContent='儲存並連線 →';refresh()}};
 $('reopen-pairing').onclick=async()=>{if(!config)return;$('reopen-pairing').disabled=true;try{await json('/pairing',{method:'POST',body:new URLSearchParams({token:config.token})});toast('正在重新開啟配對');setTimeout(refresh,700)}catch(e){toast(e.message)}finally{$('reopen-pairing').disabled=false}};
 $('ac-power').onclick=()=>sendControl('power',$('ac-power').classList.contains('active')?0:1);$('dh-power').onclick=()=>sendControl('power',$('dh-power').classList.contains('active')?0:1);
 $('ac-mode').onchange=()=>sendControl('mode',Number($('ac-mode').value));$('ac-target').oninput=()=>{$('ac-target-value').textContent=$('ac-target').value+' °C'};$('ac-target').onchange=()=>sendControl('target',Number($('ac-target').value));
@@ -115,9 +141,13 @@ $('dh-mode').onchange=()=>sendControl('service',Number($('dh-mode').value),1);$(
 $('ac-fan').querySelectorAll('[data-fan]').forEach(b=>b.onclick=()=>sendControl('fan',Number(b.dataset.fan)));$('dh-fan').querySelectorAll('[data-fan]').forEach(b=>b.onclick=()=>sendControl('fan',Number(b.dataset.fan)));
 $('ac-vertical').onclick=()=>sendControl('vertical',$('ac-vertical').classList.contains('active')?0:1);$('ac-horizontal').onclick=()=>sendControl('horizontal',$('ac-horizontal').classList.contains('active')?0:1);
 document.querySelectorAll('#ac-controls button[data-service],#dh-controls button[data-service]').forEach(b=>b.onclick=()=>sendControl('service',b.classList.contains('active')?0:1,Number(b.dataset.service)));
-document.querySelectorAll('input[type=range][data-service]').forEach(i=>i.onchange=()=>sendControl('service',Number(i.value),Number(i.dataset.service)));
+document.querySelectorAll('input[type=range][data-service]').forEach(i=>{
+  i.onchange=()=>sendControl('service',Number(i.value),Number(i.dataset.service));
+  if(i.closest('#ac-controls'))i.oninput=()=>{const out=i.parentNode.querySelector('output');if(out)out.textContent=' '+i.value+' 分鐘'};
+});
 refresh();setInterval(refresh,3000);
 })()
 
 </script>
 </body></html>
+
