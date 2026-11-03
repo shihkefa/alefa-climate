@@ -1,0 +1,2 @@
+1b5be694cb1f940a4c083e7a67781b34ec495d0a42073a84d9063a380c87e532  Alpha-Universal-C6-v0.6.24-Matter.zip
+2820d9ffea141ccbf92f45c5037e203da4a6b3ea05ab4f358bba508754103b6e  alefa-universal.factory.bin

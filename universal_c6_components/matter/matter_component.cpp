@@ -13,6 +13,7 @@
 #include "esphome/core/log.h"
 #include "esphome/core/preferences.h"
 #include "matter_component.h"
+#include "commissioning_identity.h"
 #include "esphome/components/appliance_auto/appliance_auto.h"
 #ifdef USE_MATTER_BLE_THREAD
 #include <platform/ESP32/OpenthreadLauncher.h>
@@ -24,8 +25,10 @@
 #include <cstring>
 #include <esp_matter_client.h>
 #include <esp_random.h>
+#include <esp_mac.h>
 #include <esp_matter_providers.h>
 #include <nvs.h>
+#include <nvs_flash.h>
 #include <string>
 
 #include <app/server/Server.h>
@@ -51,7 +54,8 @@ static constexpr const char *NVS_KEY_DISCRIMINATOR = "discriminator";
 static constexpr const char *NVS_KEY_PASSCODE = "pin-code";
 static constexpr const char *NVS_KEY_ITERATION_COUNT = "iteration-count";
 static constexpr const char *NVS_KEY_SALT = "salt";
-static constexpr const char *NVS_KEY_VERIFIER = "verifier";
+static constexpr const char *IDENTITY_PARTITION = "alefa_factory";
+static constexpr const char *IDENTITY_RECORD_KEY = "identity-v1";
 
 static constexpr uint32_t SPAKE2P_ITERATION_COUNT = 1000;
 static constexpr size_t SPAKE2P_SALT_LENGTH = 32;
@@ -68,24 +72,14 @@ static uint8_t g_commissioning_verifier[
 static bool g_commissioning_data_ready = false;
 
 static bool is_valid_passcode(uint32_t pin) {
-  if (pin == 0 || pin > 99999998)
-    return false;
-  static constexpr uint32_t FORBIDDEN[] = {
-      11111111, 22222222, 33333333, 44444444, 55555555, 66666666,
-      77777777, 88888888, 99999999, 12345678, 87654321,
-  };
-  for (uint32_t f : FORBIDDEN) {
-    if (pin == f)
-      return false;
-  }
-  return true;
+  return esphome::matter::identity::valid_passcode(pin);
 }
 
 static bool generate_spake_verifier(
-    uint32_t passcode, const uint8_t salt[SPAKE2P_SALT_LENGTH],
+    uint32_t passcode, uint32_t iterations, const uint8_t salt[SPAKE2P_SALT_LENGTH],
     uint8_t verifier_bytes[chip::Crypto::kSpake2p_VerifierSerialized_Length]) {
   chip::Crypto::Spake2pVerifier verifier;
-  if (verifier.Generate(SPAKE2P_ITERATION_COUNT,
+  if (verifier.Generate(iterations,
                         chip::ByteSpan(salt, SPAKE2P_SALT_LENGTH), passcode) !=
       CHIP_NO_ERROR) {
     return false;
@@ -93,24 +87,6 @@ static bool generate_spake_verifier(
   chip::MutableByteSpan verifier_span(
       verifier_bytes, chip::Crypto::kSpake2p_VerifierSerialized_Length);
   return verifier.Serialize(verifier_span) == CHIP_NO_ERROR;
-}
-
-static void persist_spake_values(nvs_handle_t handle) {
-  char salt_b64[BASE64_ENCODED_LEN(SPAKE2P_SALT_LENGTH) + 1];
-  salt_b64[chip::Base64Encode32(g_commissioning_salt, SPAKE2P_SALT_LENGTH,
-                                salt_b64)] = '\0';
-  char verifier_b64[BASE64_ENCODED_LEN(
-                        chip::Crypto::kSpake2p_VerifierSerialized_Length) +
-                    1];
-  verifier_b64[chip::Base64Encode32(
-      g_commissioning_verifier,
-      chip::Crypto::kSpake2p_VerifierSerialized_Length, verifier_b64)] = '\0';
-  nvs_set_u32(handle, NVS_KEY_DISCRIMINATOR, g_commissioning_discriminator);
-  nvs_set_u32(handle, NVS_KEY_PASSCODE, g_commissioning_passcode);
-  nvs_set_u32(handle, NVS_KEY_ITERATION_COUNT, g_commissioning_iterations);
-  nvs_set_str(handle, NVS_KEY_SALT, salt_b64);
-  nvs_set_str(handle, NVS_KEY_VERIFIER, verifier_b64);
-  nvs_commit(handle);
 }
 
 class EspHomeCommissionableDataProvider final
@@ -176,102 +152,143 @@ class EspHomeCommissionableDataProvider final
 
 static EspHomeCommissionableDataProvider g_commissionable_data_provider;
 
-// Loads existing commissioning data from NVS, or generates random values and
-// stores them. The custom provider below reads the same values, so the QR code
-// and the PAKE verifier always describe the same commissioning identity.
+// The private identity partition is never erased by ESPHome's default-NVS
+// reset. Never erase/recreate a corrupt identity: a printed QR must not change.
+using FactoryIdentity = esphome::matter::identity::Data;
+static_assert(SPAKE2P_SALT_LENGTH == esphome::matter::identity::SALT_SIZE);
+static_assert(chip::Crypto::kSpake2p_VerifierSerialized_Length ==
+              esphome::matter::identity::VERIFIER_SIZE);
+
+static void random_identity_salt(FactoryIdentity &d) {
+  for (size_t i = 0; i < d.salt.size(); i += sizeof(uint32_t)) {
+    const uint32_t value = esp_random();
+    memcpy(d.salt.data() + i, &value, sizeof(value));
+  }
+}
+
+// 1 = migrated legacy identity; 0 = brand-new board; -1 = storage/data error.
+// A partially stored legacy PIN is not silently replaced with a new identity.
+static int load_legacy_identity(FactoryIdentity &d) {
+  nvs_handle_t handle;
+  const esp_err_t opened = nvs_open(NVS_NAMESPACE, NVS_READONLY, &handle);
+  if (opened == ESP_ERR_NVS_NOT_FOUND) return 0;
+  if (opened != ESP_OK) return -1;
+  uint32_t discriminator = 0, passcode = 0;
+  const esp_err_t disc_err = nvs_get_u32(handle, NVS_KEY_DISCRIMINATOR, &discriminator);
+  const esp_err_t pin_err = nvs_get_u32(handle, NVS_KEY_PASSCODE, &passcode);
+  if (disc_err == ESP_ERR_NVS_NOT_FOUND && pin_err == ESP_ERR_NVS_NOT_FOUND) {
+    nvs_close(handle);
+    return 0;
+  }
+  if (disc_err != ESP_OK || pin_err != ESP_OK || discriminator > 4095 ||
+      !is_valid_passcode(passcode)) {
+    nvs_close(handle);
+    return -1;
+  }
+  d.discriminator = static_cast<uint16_t>(discriminator);
+  d.passcode = passcode;
+  d.iterations = SPAKE2P_ITERATION_COUNT;
+  const esp_err_t iter_err = nvs_get_u32(handle, NVS_KEY_ITERATION_COUNT, &d.iterations);
+  if ((iter_err != ESP_OK && iter_err != ESP_ERR_NVS_NOT_FOUND) ||
+      !esphome::matter::identity::valid(d)) {
+    nvs_close(handle);
+    return -1;
+  }
+  char salt_b64[BASE64_ENCODED_LEN(SPAKE2P_SALT_LENGTH) + 1] = {};
+  size_t salt_len = sizeof(salt_b64);
+  const bool salt_ok = nvs_get_str(handle, NVS_KEY_SALT, salt_b64, &salt_len) == ESP_OK &&
+      strlen(salt_b64) == BASE64_ENCODED_LEN(SPAKE2P_SALT_LENGTH) &&
+      salt_b64[BASE64_ENCODED_LEN(SPAKE2P_SALT_LENGTH) - 1] == '=' &&
+      chip::Base64Decode32(salt_b64, strlen(salt_b64), d.salt.data()) == d.salt.size();
+  nvs_close(handle);
+  if (!salt_ok) random_identity_salt(d);
+  // Repair a legacy missing verifier from the saved PIN/salt, without
+  // changing its QR or manual pairing code.
+  if (!generate_spake_verifier(d.passcode, d.iterations, d.salt.data(), d.verifier.data()))
+    return -1;
+  return 1;
+}
+
 static bool load_or_generate_commissioning_data(uint16_t &discriminator,
                                                 uint32_t &passcode) {
-  nvs_handle_t handle;
-  if (nvs_open(NVS_NAMESPACE, NVS_READWRITE, &handle) != ESP_OK) {
-    ESP_LOGE(TAG, "Failed to open NVS namespace '%s'", NVS_NAMESPACE);
+  using namespace esphome::matter::identity;
+  g_commissioning_data_ready = false;
+  FactoryIdentity d;
+  if (esp_efuse_mac_get_default(d.mac.data()) != ESP_OK) {
+    ESP_LOGE(TAG, "Cannot read board identity");
     return false;
   }
-
-  uint32_t stored_discriminator, stored_passcode;
-  bool already_provisioned =
-      (nvs_get_u32(handle, NVS_KEY_DISCRIMINATOR, &stored_discriminator) ==
-           ESP_OK &&
-       nvs_get_u32(handle, NVS_KEY_PASSCODE, &stored_passcode) == ESP_OK);
-  if (already_provisioned) {
-    discriminator = static_cast<uint16_t>(stored_discriminator);
-    passcode = stored_passcode;
-    g_commissioning_discriminator = discriminator;
-    g_commissioning_passcode = passcode;
-
-    uint32_t stored_iterations = SPAKE2P_ITERATION_COUNT;
-    nvs_get_u32(handle, NVS_KEY_ITERATION_COUNT, &stored_iterations);
-    g_commissioning_iterations = stored_iterations;
-    char salt_b64[BASE64_ENCODED_LEN(SPAKE2P_SALT_LENGTH) + 1] = {};
-    char verifier_b64[BASE64_ENCODED_LEN(
-                          chip::Crypto::kSpake2p_VerifierSerialized_Length) +
-                      1] = {};
-    size_t salt_len = sizeof(salt_b64);
-    size_t verifier_len = sizeof(verifier_b64);
-    bool loaded =
-        nvs_get_str(handle, NVS_KEY_SALT, salt_b64, &salt_len) == ESP_OK &&
-        nvs_get_str(handle, NVS_KEY_VERIFIER, verifier_b64, &verifier_len) ==
-            ESP_OK &&
-        chip::Base64Decode32(salt_b64, strlen(salt_b64),
-                             g_commissioning_salt) == SPAKE2P_SALT_LENGTH &&
-        chip::Base64Decode32(verifier_b64, strlen(verifier_b64),
-                             g_commissioning_verifier) ==
-            chip::Crypto::kSpake2p_VerifierSerialized_Length;
-    if (!loaded) {
-      for (size_t i = 0; i < SPAKE2P_SALT_LENGTH; i += sizeof(uint32_t)) {
-        uint32_t r = esp_random();
-        memcpy(g_commissioning_salt + i, &r,
-               std::min(sizeof(uint32_t), SPAKE2P_SALT_LENGTH - i));
-      }
-      if (!generate_spake_verifier(g_commissioning_passcode,
-                                   g_commissioning_salt,
-                                   g_commissioning_verifier)) {
+  const esp_err_t initialized = nvs_flash_init_partition(IDENTITY_PARTITION);
+  if (initialized != ESP_OK) {
+    ESP_LOGE(TAG, "Identity partition unavailable (%s); preserving existing data",
+             esp_err_to_name(initialized));
+    return false;
+  }
+  nvs_handle_t handle;
+  if (nvs_open_from_partition(IDENTITY_PARTITION, NVS_NAMESPACE, NVS_READWRITE, &handle) != ESP_OK) {
+    ESP_LOGE(TAG, "Cannot open identity partition; commissioning stopped");
+    return false;
+  }
+  Record record{};
+  size_t length = record.size();
+  const esp_err_t read = nvs_get_blob(handle, IDENTITY_RECORD_KEY, record.data(), &length);
+  if (read == ESP_ERR_NVS_NOT_FOUND) {
+    const int legacy = load_legacy_identity(d);
+    if (legacy < 0) {
+      ESP_LOGE(TAG, "Legacy identity cannot be safely migrated; no new code generated");
+      nvs_close(handle);
+      return false;
+    }
+    if (legacy == 0) {
+      d.discriminator = static_cast<uint16_t>(esp_random() & 0x0fffu);
+      const uint32_t range = 99999998u;
+      const uint32_t limit = UINT32_MAX - (UINT32_MAX % range);
+      do {
+        uint32_t random;
+        do { random = esp_random(); } while (random >= limit);
+        d.passcode = random % range + 1;
+      } while (!is_valid_passcode(d.passcode));
+      random_identity_salt(d);
+      if (!generate_spake_verifier(d.passcode, d.iterations, d.salt.data(), d.verifier.data())) {
         nvs_close(handle);
         return false;
       }
-      persist_spake_values(handle);
     }
-    g_commissioning_data_ready = true;
-    nvs_close(handle);
-    return true;
-  }
-
-#ifdef MATTER_DISCRIMINATOR
-  discriminator = MATTER_DISCRIMINATOR;
-#else
-  discriminator = (uint16_t)(esp_random() & 0x0FFFu);
-#endif // MATTER_DISCRIMINATOR
-
-#ifdef MATTER_PASSCODE
-  passcode = MATTER_PASSCODE;
-#else
-  do {
-    passcode = (esp_random() % 99999998u) + 1u;
-  } while (!is_valid_passcode(passcode));
-#endif // MATTER_PASSCODE
-
-  // Generate random salt using the ESP32 hardware RNG.
-  uint8_t salt[SPAKE2P_SALT_LENGTH];
-  for (size_t i = 0; i < SPAKE2P_SALT_LENGTH; i += sizeof(uint32_t)) {
-    uint32_t r = esp_random();
-    size_t bytes = std::min(sizeof(uint32_t), SPAKE2P_SALT_LENGTH - i);
-    memcpy(salt + i, &r, bytes);
-  }
-
-  g_commissioning_discriminator = discriminator;
-  g_commissioning_passcode = passcode;
-  g_commissioning_iterations = SPAKE2P_ITERATION_COUNT;
-  memcpy(g_commissioning_salt, salt, sizeof(g_commissioning_salt));
-  if (!generate_spake_verifier(g_commissioning_passcode,
-                               g_commissioning_salt,
-                               g_commissioning_verifier)) {
-    ESP_LOGE(TAG, "Failed to generate Spake2p verifier");
+    record = encode(d);
+    // One versioned blob, committed and read back before displaying any QR.
+    const esp_err_t saved = nvs_set_blob(handle, IDENTITY_RECORD_KEY, record.data(), record.size());
+    const esp_err_t committed = saved == ESP_OK ? nvs_commit(handle) : saved;
+    Record check{};
+    size_t check_len = check.size();
+    if (committed != ESP_OK ||
+        nvs_get_blob(handle, IDENTITY_RECORD_KEY, check.data(), &check_len) != ESP_OK ||
+        check_len != check.size() || check != record) {
+      ESP_LOGE(TAG, "Identity save/readback failed; QR will not be published");
+      nvs_close(handle);
+      return false;
+    }
+    ESP_LOGI(TAG, legacy ? "Existing pairing identity migrated and retained" :
+                          "New per-board pairing identity saved");
+  } else if (read != ESP_OK || length != record.size() || !decode(record, d.mac, d)) {
+    ESP_LOGE(TAG, "Identity record invalid or belongs to another board; refusing to replace it");
     nvs_close(handle);
     return false;
   }
-  persist_spake_values(handle);
-  g_commissioning_data_ready = true;
   nvs_close(handle);
-
+  std::array<uint8_t, VERIFIER_SIZE> expected{};
+  if (!generate_spake_verifier(d.passcode, d.iterations, d.salt.data(), expected.data()) ||
+      expected != d.verifier) {
+    ESP_LOGE(TAG, "Identity verifier mismatch; commissioning stopped");
+    return false;
+  }
+  discriminator = d.discriminator;
+  passcode = d.passcode;
+  g_commissioning_discriminator = d.discriminator;
+  g_commissioning_passcode = d.passcode;
+  g_commissioning_iterations = d.iterations;
+  memcpy(g_commissioning_salt, d.salt.data(), d.salt.size());
+  memcpy(g_commissioning_verifier, d.verifier.data(), d.verifier.size());
+  g_commissioning_data_ready = true;
   return true;
 }
 
@@ -438,10 +455,7 @@ static void event_callback(const ChipDeviceEvent *event, intptr_t arg) {
 
 void MatterComponent::setup() {
   global_matter_component = this;
-  if (!appliance_auto::global_appliance->configured()) {
-    ESP_LOGI(TAG, "Waiting for appliance identification before Matter commissioning");
-    return;
-  }
+  // Migrate before the first appliance handshake, including early BOOT reset.
   uint16_t discriminator;
   uint32_t passcode;
   if (!load_or_generate_commissioning_data(discriminator, passcode)) {
@@ -450,6 +464,10 @@ void MatterComponent::setup() {
   }
   this->discriminator_ = discriminator;
   this->passcode_ = passcode;
+  if (!appliance_auto::global_appliance->configured()) {
+    ESP_LOGI(TAG, "Waiting for appliance identification before Matter commissioning");
+    return;
+  }
   this->generate_commissioning_codes_();
 
 #ifdef USE_TEXT_SENSOR
@@ -617,6 +635,12 @@ void MatterComponent::apply_wifi_resume_() {
 }
 
 void MatterComponent::factory_reset() {
+  uint16_t discriminator;
+  uint32_t passcode;
+  if (!load_or_generate_commissioning_data(discriminator, passcode)) {
+    ESP_LOGE(TAG, "Reset cancelled: cannot preserve board pairing identity");
+    return;
+  }
   appliance_auto::global_appliance->clear_profile();
 #ifdef USE_MATTER_BLE_THREAD
   if (this->ready()) {
@@ -643,6 +667,14 @@ void MatterComponent::factory_reset() {
 }
 
 void MatterComponent::factory_reset_all() {
+  // Persist before ESPHome erases/deinitializes the default NVS. This also
+  // covers a reset requested before setup() or appliance identification.
+  uint16_t discriminator;
+  uint32_t passcode;
+  if (!load_or_generate_commissioning_data(discriminator, passcode)) {
+    ESP_LOGE(TAG, "Reset cancelled: cannot preserve board pairing identity");
+    return;
+  }
   // Physical 10-second button action: also forget ESPHome Wi-Fi credentials.
   global_preferences->reset();
   this->factory_reset();

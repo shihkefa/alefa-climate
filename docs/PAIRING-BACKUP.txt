@@ -1,0 +1,12 @@
+固定配對資料備份（選用，僅供同一片板子還原）
+
+若不整片擦除 Flash，一般 Factory BIN 更新不需要這個步驟。
+若必須整片擦除，請先使用支援 ESP32-C6 的 esptool 讀出：
+  python -m esptool --chip esp32c6 --port COM6 read-flash 0x380000 0x10000 board-identity.bin
+還原到同一片板子（先燒本版 Factory BIN，再寫回該板備份）：
+  python -m esptool --chip esp32c6 --port COM6 write-flash 0x380000 board-identity.bin
+
+COM6 請換成自己的 COM 埠。備份含該板配對資料，請保存於私人位置，
+不要上傳 GitHub、不要跨板複製。備份只能還原已成功保存的 v0.6.24 配對資料。
+舊版尚未升級時不要把這個地址當成已有效的配對資料。
+這些命令未在本次工作中對你的板子執行。

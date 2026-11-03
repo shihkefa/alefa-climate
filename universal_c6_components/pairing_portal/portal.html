@@ -45,7 +45,7 @@
 </section>
 <div class="grid">
 <section class="card"><div class="card-head"><span class="step">01</span><div><h2>Matter 配對</h2><p class="caption">掃描 QR Code，加入家中的 Thread 網路</p></div><span class="tag">THREAD</span></div>
-<div id="qr-block" class="qr-area" hidden><div class="qr-frame"><img id="qr-image" width="190" height="190" alt="這台裝置的 Matter 配對 QR Code"></div><p class="qr-title">或輸入手動配對碼</p><div class="code-row"><span class="manual" id="manual-code"></span><button type="button" class="text-button" id="copy-manual">複製</button></div></div>
+<div id="qr-block" class="qr-area" hidden><div class="qr-frame"><img id="qr-image" width="190" height="190" alt="這台裝置的 Matter 配對 QR Code"></div><p class="qr-title">或輸入手動配對碼</p><div class="code-row"><span class="manual" id="manual-code"></span><button type="button" class="text-button" id="copy-manual">複製</button></div><p class="small-note">這片板子使用固定配對碼。重開機、保留資料的韌體更新，以及長按 BOOT 重置後仍沿用；請保存此 QR Code。整片擦除 Flash 會清除配對資料。</p></div>
 <div id="pair-state" class="pair-state"><div class="state-icon loading" id="pair-icon" aria-hidden="true">◎</div><p class="state-title" id="pair-title">正在讀取裝置</p><p class="state-copy" id="pair-copy">配對資訊會在服務啟動後顯示。</p></div>
 <button class="btn secondary pair-action" type="button" id="reopen-pairing" hidden>重新開啟配對</button>
 <p class="hint" id="pair-hint"><strong>使用同一支手機？</strong>先記下手動碼，在 Apple Home、Google Home 或 HA App 新增 Matter 裝置。需要可用的 Thread Border Router。配對完成後 Wi-Fi 會停用。</p>

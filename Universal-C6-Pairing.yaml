@@ -21,7 +21,7 @@ esphome:
   name_add_mac_suffix: true
   project:
     name: "alefa.universal-c6"
-    version: "0.6.23"
+    version: "0.6.24"
 
 esp32:
   variant: ESP32C6

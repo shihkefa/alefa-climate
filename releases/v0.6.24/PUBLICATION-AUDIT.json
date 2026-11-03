@@ -1,0 +1,32 @@
+{
+  "version": "0.6.24",
+  "inspection": "full local file bytes and every ZIP member",
+  "device_data_read": false,
+  "serial_hardware_accessed": false,
+  "zip_crc_and_all_sha256_passed": true,
+  "zip_entries": 118,
+  "source_equal_to_verified_build": true,
+  "sources_checked": 87,
+  "sdk_network_settings_redacted": true,
+  "per_board_identity_records_in_binaries": false,
+  "factory_bin_max_64k_erase_end": 2359296,
+  "identity_partition_start": 3670016,
+  "legacy_nvs_start": 3735552,
+  "setup_ap_password": "12345678: explicit user-specified public setup default; not home Wi-Fi",
+  "downloads": [
+    {
+      "name": "Alpha-Universal-C6-v0.6.24-Matter.zip",
+      "bytes": 4647109,
+      "sha256": "1b5be694cb1f940a4c083e7a67781b34ec495d0a42073a84d9063a380c87e532"
+    },
+    {
+      "name": "alefa-universal.factory.bin",
+      "bytes": 2334128,
+      "sha256": "2820d9ffea141ccbf92f45c5037e203da4a6b3ea05ab4f358bba508754103b6e"
+    }
+  ],
+  "scope": "Shared firmware and allowlisted sources/docs; no per-board commissioning partition or NVS backup",
+  "software_checks": 10,
+  "portal_checks": 100,
+  "physical_pairing_tested": false
+}

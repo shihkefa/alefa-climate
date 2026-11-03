@@ -2,19 +2,22 @@
 
 ESP32-C6 SuperMini 4MB 空調／除濕機控制器，提供 ESPHome 原生 API、網頁控制，以及透過 BLE 配對加入 Thread 的 Matter 功能。
 
-目前發布版本：**v0.6.23**，發布日期：**2026-11-03**。
+目前發布版本：**v0.6.24**，發布日期：**2026-11-03**。
 
-## 原始碼與燒錄
+## 下載與燒錄
 
-此倉庫更新 v0.6.23 原始碼、測試與說明。[版本說明](docs/CHANGELOG-v0.6.23.txt)及[軟體驗證報告](docs/SOFTWARE-AUDIT-v0.6.23.txt)記錄功能與測試範圍。
+- [完整原始碼＋BIN ZIP](releases/v0.6.24/Alpha-Universal-C6-v0.6.24-Matter.zip?raw=true)
+- [直接燒錄的 Factory BIN](releases/v0.6.24/alefa-universal.factory.bin?raw=true)
+- [下載檔 SHA256](releases/v0.6.24/DOWNLOAD-SHA256.txt)
+- [版本說明](docs/CHANGELOG-v0.6.24.txt)與[軟體驗證報告](docs/SOFTWARE-AUDIT-v0.6.24.txt)
 
-預編譯 BIN／完整 ZIP 目前未附加至 GitHub；本機交付包仍保留。若自行編譯，Factory BIN 可在 ESPHome Web 燒錄，起始位址 **0x0**。
+從舊版升級請使用 **Factory BIN，位址 0x0**，一併更新分割表，不能只寫 app.bin。**不要勾選 Erase Device／Erase All／整片擦除 Flash**，以保留現有配對資料。
 
 按住 BOOT 再插入 USB，進入下載模式後放開 BOOT；燒錄完成後正常重新啟動。此 4MB 版本採單一應用程式分割區，**更新使用 USB**，未提供 OTA 更新服務。
 
 ## 接腳與設定
 
-| 項目 | v0.6.23 設定 |
+| 項目 | v0.6.24 設定 |
 | --- | --- |
 | UART TX | **GPIO20**，連家電 RX |
 | UART RX | **GPIO19**，連家電 TX |
@@ -26,7 +29,15 @@ ESP32-C6 SuperMini 4MB 空調／除濕機控制器，提供 ESPHome 原生 API�
 
 **GPIO20／19 已與舊版互換。** 目前接線請以[接線說明](wiring/README.md)為準；歷史圖片不適用新版 UART 接腳。不同家電接口的腳序、供電、訊號電壓不同，需使用相符接線及電平轉換，軟體辨識不會改變這些電氣條件。
 
-尚未完成家電通訊握手時，仍可連設定 AP。Matter 配對期間與 Thread 配對完成後，**Wi-Fi／AP、網頁與 ESPHome API 會停用**；這是此版既定運作方式。需要重新設定時，長按 BOOT **10 秒後放開**，清除家電識別、Wi-Fi 與 Matter 配對，再重新設定。
+尚未完成家電通訊握手時，仍可連設定 AP。Matter 配對期間與 Thread 配對完成後，**Wi-Fi／AP、網頁與 ESPHome API 會停用**；這是此版既定運作方式。需要重新設定時，長按 BOOT **10 秒後放開**，清除家電識別、Wi-Fi 與 Matter 配對關係，再重新設定；本片板子的固定配對碼保留。
+
+## v0.6.24 固定配對碼
+
+每片板子各自產生並固定保存 Matter 配對資料；共用 BIN 沒有內建每片板子的碼。重開機、保留資料的正常更新，以及長按 BOOT 10 秒後放開的恢復原廠，都沿用原碼。舊板升級會先搬移有效的舊碼，且在第一次家電握手前就完成保存。
+
+獨立 `alefa_factory` 資料區位於 `0x380000`，原 NVS 的位置與大小不變。資料損壞、儲存失敗或跨板複製時停止配對，不悄悄換碼。共用 Factory BIN 的寫入範圍不涵蓋配對資料區。
+
+**整片擦除 Flash 仍會清掉固定碼。** 如需整片擦除後保留，先依[備份說明](docs/PAIRING-BACKUP.txt)備份，再還原到同一片板子。不要將個別板子的備份上傳 GitHub。若量產要求同批 PIN 絕不重複，需在產線登錄並檢查；獨立隨機生成不等於全球數值絕不重複。
 
 ## 裝置與功能
 
@@ -45,7 +56,7 @@ ESP32-C6 SuperMini 4MB 空調／除濕機控制器，提供 ESPHome 原生 API�
 - RGB：綠色表示有效且最新的家電通訊狀態；紅色表示未完成 Matter 配對時的 Wi-Fi／AP；藍色表示已加入 Matter。重疊狀態以顏色漸變呼吸呈現。
 - OpenThread 使用 FTD，具備成為 Router／mesh 中繼的條件；實際角色由 Thread 網路決定。
 
-## v0.6.23 蜂鳴器
+## 蜂鳴器
 
 具備可寫蜂鳴器功能的 TaiSEIA 設備，在**家電匹配握手完成後滿 3 秒**自動送出一次開啟命令；不是 Wi-Fi／Matter 配對事件。一般狀態輪詢不重複發送。UART 忙碌或能力尚待確認時，會延後至可安全發送時執行；重新握手會開始新的一次排程。
 
@@ -62,12 +73,13 @@ python pairing-qa/build_portal_ui.py --portal universal_c6_components/pairing_po
 esphome compile Universal-C6-Pairing.yaml
 node pairing-qa/portal_ui_interactions_0623_check.js
 python pairing-qa/fan_portal_regression_0623_check.py
+python pairing-qa/identity_0624_check.py
 ```
 
-主機 C++ 測試需 C++17 g++；網頁測試需 Node.js。發布包通過 9 組軟體檢查與 100 項網頁操作檢查，並核對 Factory／App 結構、SHA256、4MB 分割區、Thread FTD／BLE 設定及編譯來源一致性。完整編譯與測試紀錄保留於本機交付包；此來源更新不包含建置日誌、SDK 設定或二進位檔。
+主機 C++ 測試需 C++17 g++；網頁測試需 Node.js。發布包通過 10 組軟體檢查與 100 項網頁操作檢查，並核對 Factory／App 結構、SHA256、4MB 分割區、Thread FTD／BLE 設定及編譯來源一致性。完整編譯與測試紀錄包含在 ZIP；其中 SDK 證據檔的 Thread 網路設定欄位已遮蔽。
 
 上述軟體檢查不等同實機驗證；CN105／X50A 的實際機型相容性與 X50A 擺風仍待測試。本次上傳未刷寫模組。
 
-此 GitHub 更新僅包含原始碼、測試及文件，不含 SDK 設定、建置日誌、BIN／ZIP 或私人網路憑證。預設 AP 密碼 `12345678` 是使用者指定的公開設定入口密碼，與家用 Wi-Fi、Thread 金鑰、Matter 配對碼分開。
+本次上傳的原始碼與 BIN 對應已驗證的 v0.6.24 交付包。ZIP 沒有實機的配對資料、私人 Wi-Fi 憑證或可用的 Thread 網路資料；預設 AP 密碼 `12345678` 是使用者指定的公開設定入口密碼，與 Matter 配對碼分開。[公開內容核對紀錄](releases/v0.6.24/PUBLICATION-AUDIT.json)記錄完整包檢查範圍與雜湊。
 
 舊版說明保留於 [docs/history/](docs/history/)，Git 提交歷史與既有檔案保留。原始碼更新不會刷寫任何模組。
