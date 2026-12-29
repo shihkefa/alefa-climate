@@ -1,6 +1,6 @@
 # AFW01 載板與零件表
 
-AFW01 沿用實體板號 **D17**。PCB 原檔、Gerber、定位紙和銅層圖保留 D17 絲印，便於比對已製作的板子。電路、板框與焊盤均未更動。
+正面絲印 **AFW01** 位於 ESP32-C6 SuperMini 下方，請在焊接前核對。專業版、標準版與製板用 Gerber 的字形一致。電路、焊盤、鑽孔和板框均維持原設計。
 
 載板外接矩形為 **43 × 33.65 mm**，雙層，板厚 **1.6 mm**。控制器採用 ESP32-C6 SuperMini 4 MB。米家模組為選配。
 
@@ -8,9 +8,11 @@ AFW01 沿用實體板號 **D17**。PCB 原檔、Gerber、定位紙和銅層圖�
 | --- | --- |
 | 零件採購 | [BOM.csv](BOM.csv) 含載板、選配米家模組與 P19-H4 外殼配件 |
 | 編輯 PCB | [嘉立創 EDA 專業版](AFW01-PCB.epro2?raw=true) 或 [標準版 JSON](AFW01-PCB.json?raw=true)。兩者均為獨立 PCB，未連動原理圖及元件庫 |
-| 製作裸板 | [原始 Gerber ZIP](AFW01-Gerber.zip?raw=true)，含銅層、阻焊層、絲印、板框與鑽孔資料 |
+| 製作裸板 | [製板用 Gerber ZIP](AFW01-Gerber.zip?raw=true)，含銅層、阻焊層、絲印、板框與鑽孔資料 |
 | 檢查焊盤 | [1∶1 定位圖](fit.pdf)，以實際尺寸列印並先量 50 mm 校正線。[焊盤表](pins.csv) 以正面左上為原點，單位 mm，X 向右、Y 向下，短橫線代表未接 |
-| 核對方向 | [正面](layout.png) 和 [背面](bottom.png) 均以 USB-C 朝上。由正面左右翻到背面 |
+| 核對方向 | [正面](layout.png) 和 [背面](bottom.png) 均以 USB-C 朝上。預覽依 Gerber 繪製，從正面左右翻到背面 |
+
+![AFW01 正面銅層、焊盤與絲印預覽](layout.png)
 
 ## 組裝前
 

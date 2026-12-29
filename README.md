@@ -14,7 +14,7 @@
 | P19-H4 外殼 | [白色上蓋 STL](hardware/enclosure/print/lid_PLP1_188_F_310.stl) · [橙色下殼 STL](hardware/enclosure/print/base_H4.stl) · [試片與裝配說明](hardware/enclosure/README.md) |
 | 接線 | [完整指南 PDF，7 頁](releases/v0.7.13/AFW01-Wiring-R5-zh-TW.pdf) · [無載板單頁 PDF](releases/v0.7.13/AFW01-No-PCB-zh-TW.pdf) · [無載板圖片](wiring/AFW01-No-PCB-zh-TW.png) · [腳位對照](wiring/README.md) |
 
-AFW01 沿用 D17 實體板號與現有的 `alefa-climate-xxxxxx.local` 網址格式。電路、板框、韌體及每板的配對機制均維持不變。**沒有載板時，請看[無載板接線圖](wiring/README.md#無載板接法)。** 請由合格人員依實機確認電源、隔離及電平，線束接至 GPIO 的一端僅可用 3.3 V 邏輯。
+[PCB 正面絲印](hardware/pcb/layout.png)已更新為 **AFW01**，位置在 C6 模組下方。裝置沿用 `alefa-climate-xxxxxx.local` 網址格式。電路、板框、韌體及每板的配對機制均維持不變。**沒有載板時，請看[無載板接線圖](wiring/README.md#無載板接法)。** 請由合格人員依實機確認電源、隔離及電平，線束接至 GPIO 的一端僅可用 3.3 V 邏輯。
 
 [操作與驗收](TESTS.md) · [MQTT 設定](MQTT.md) · [每板配對身分備份](docs/PAIRING-BACKUP.txt) · [分區表](Climate-C6-Pairing-partitions.csv)
 
@@ -163,3 +163,32 @@ python -B pairing-qa/build_portal_ui.py --portal universal_c6_components/pairing
 esphome compile Universal-C6-Pairing.yaml
 python -B pairing-qa/run_afw01_0713.py --out validation
 ```
+
+## 致謝
+
+感謝以下專案的作者、維護者，以及分享接線方式、通訊封包和實測結果的社群成員。這些資料讓 AFW01 能逐項核對不同家電的握手、讀取與控制行為。
+
+### 家電通訊
+
+| 介面 | 參考專案與貢獻者 |
+| --- | --- |
+| TaiSEIA 空調與除濕機 | [tsunglung／taixia](https://github.com/tsunglung/taixia) 的服務定義與各品牌範例、[qqaatw／LibJciHitachi](https://github.com/qqaatw/LibJciHitachi) 的日立風量資料，以及 [slee124565／twseia](https://github.com/slee124565/twseia) 的測試封包 |
+| 大金 S21 | [asund／esphome-daikin-s21](https://github.com/asund/esphome-daikin-s21)、原作者 [joshbenner](https://github.com/joshbenner/esphome-daikin-s21)、協助除錯的 [amzaldua](https://github.com/amzaldua) 與 [RevK／Faikout](https://github.com/revk/xESP32-Faikout) 社群 |
+| 大金 X50A | [MaxMacSTN／Daikin2MQTT](https://github.com/maxmacstn/Daikin2MQTT) 和 [RevK／xESP32-Faikout](https://github.com/revk/xESP32-Faikout) 的封包與控制欄位 |
+| 三菱電機 CN105 | [xangin 的設定範例](https://github.com/xangin/MitsubishiCN105ESPHome)、[echavet 與 MitsubishiCN105ESPHome 團隊](https://github.com/echavet/MitsubishiCN105ESPHome)，以及 [Geoff Davis](universal_c6_components/appliance_auto/CN105-LICENSE) |
+| 三菱重工 CNS | [xangin／mhi-ac-ctrl-esp32-c3](https://github.com/xangin/mhi-ac-ctrl-esp32-c3)、[Harm Berntsen／mhi-ac-ctrl-esp32](https://github.com/hberntsen/mhi-ac-ctrl-esp32) 和 absalom-muc 的 [MHI-AC-Trace](https://github.com/absalom-muc/MHI-AC-Trace) 與 [MHI-AC-Ctrl](https://github.com/absalom-muc/MHI-AC-Ctrl) |
+| 富士通 TFSXW1 | [Benas Ragauskas／FujitsuAC](https://github.com/Benas09/FujitsuAC) 的暫存器與通訊實作、[martinhladil／esphome_fujitsu_ac](https://github.com/martinhladil/esphome_fujitsu_ac) 的反相讀寫流程與測試程式 |
+| 格力 | [maxrd](https://github.com/maxrd/esphome_gree_ac) 和 [piotrva](https://github.com/piotrva/esphome_gree_ac) 的 ESPHome 元件，以及 bekmansurov 的 [協議筆記](https://github.com/bekmansurov/gree-hvac-protocol) 與 [esphome_gree_hvac](https://github.com/bekmansurov/esphome_gree_hvac) |
+| 美的 | [Sergey Dudanov／MideaUART](https://github.com/dudanov/MideaUART)、[mill1000／midea-msmart](https://github.com/mill1000/midea-msmart) 和 [ESPHome](https://github.com/esphome/esphome) 的空調元件與文件 |
+
+### 平台與工具
+
+- **韌體與連線**　感謝 [ESPHome](https://github.com/esphome/esphome)、[Home Assistant](https://github.com/home-assistant/core)、[PlatformIO](https://github.com/platformio/platformio-core) 及 Espressif 的 [ESP-IDF](https://github.com/espressif/esp-idf)、[ESP-Matter](https://github.com/espressif/esp-matter) 與 [ESP-MQTT](https://github.com/espressif/esp-mqtt) 團隊。
+- **Matter 與配對碼**　感謝 DavidvtWout 的 [esphome-matter](https://github.com/DavidvtWout/esphome-matter) 和 [connectedhomeip](https://github.com/DavidvtWout/connectedhomeip)、[Project CHIP](https://github.com/project-chip/connectedhomeip) 的貢獻者，以及 [wjtje](https://github.com/wjtje/QR-Code-generator-esphome) 與 [Project Nayuki](https://github.com/nayuki/QR-Code-generator) 提供的 QR Code 產生工具。
+- **模擬測試與外殼**　感謝 [TaiSEIA Lab](https://github.com/shihkefa/taiseia-device-lab) 的測試參與者，以及 [Manifold](https://github.com/elalish/manifold)、[Trimesh](https://github.com/mikedh/trimesh) 與 [NumPy](https://github.com/numpy/numpy) 的開發團隊。
+
+### 實測與問題回報
+
+特別感謝三菱重工的 [b0rder](https://github.com/absalom-muc/MHI-AC-Ctrl/issues/10)，格力的 [gekkehenkie11](https://github.com/piotrva/esphome_gree_ac/issues/2#issuecomment-3016198954)、[piotrva](https://github.com/piotrva/esphome_gree_ac/issues/3#issuecomment-2108795867) 與 [lokomoti](https://github.com/piotrva/esphome_gree_ac/issues/3)，以及美的的 [Mooijman](https://github.com/esphome/esphome/issues/16601)、[codewise-nicolas](https://github.com/dudanov/MideaUART/issues/8)、[mwolter805](https://github.com/esphome/issues/issues/3355)、[all2beok](https://github.com/esphome/issues/issues/2528) 與 [wouterbouvy](https://github.com/esphome/issues/issues/2152)。也謝謝在這些討論中補充量測資料與協助排查的每一位朋友。
+
+各專案的著作權與授權條款依原始來源為準。詳細資料見[協議來源與版本](universal_c6_components/appliance_auto/SOURCES.txt)、[家電元件授權文件](universal_c6_components/appliance_auto/)及 [Matter 元件授權](universal_c6_components/matter/LICENSE)。
