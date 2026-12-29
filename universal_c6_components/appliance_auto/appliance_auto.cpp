@@ -51,23 +51,30 @@ ClimateTraits AutoClimate::traits() {
   ClimateTraits t;
   t.set_supported_modes({CLIMATE_MODE_OFF,CLIMATE_MODE_AUTO,CLIMATE_MODE_COOL,CLIMATE_MODE_HEAT,CLIMATE_MODE_FAN_ONLY,CLIMATE_MODE_DRY});
   t.set_supported_fan_modes({CLIMATE_FAN_AUTO,CLIMATE_FAN_LOW,CLIMATE_FAN_MEDIUM,CLIMATE_FAN_HIGH});
-  if (parent_ && parent_->profile()==Profile::X50_AC)
+  if(parent_ && parent_->profile()==Profile::FUJITSU_AC) {
+    t.set_supported_fan_modes({CLIMATE_FAN_AUTO,CLIMATE_FAN_QUIET,CLIMATE_FAN_LOW,CLIMATE_FAN_MEDIUM,CLIMATE_FAN_HIGH});
+    const bool v=parent_->fu_supports(14),h=parent_->fu_supports(16);
+    if(v&&h)t.set_supported_swing_modes({CLIMATE_SWING_OFF,CLIMATE_SWING_VERTICAL,CLIMATE_SWING_HORIZONTAL,CLIMATE_SWING_BOTH});
+    else if(v)t.set_supported_swing_modes({CLIMATE_SWING_OFF,CLIMATE_SWING_VERTICAL});
+    else if(h)t.set_supported_swing_modes({CLIMATE_SWING_OFF,CLIMATE_SWING_HORIZONTAL});
+  }
+  else if (parent_ && (parent_->profile()==Profile::X50_AC || (parent_->profile()==Profile::MHI_AC && !parent_->long_mhi())))
     t.set_supported_swing_modes({CLIMATE_SWING_OFF,CLIMATE_SWING_VERTICAL});
-  else if (parent_ && (parent_->profile() == Profile::TAI_AC || parent_->profile()==Profile::CN105_AC))
+  else if (parent_ && (parent_->profile() == Profile::TAI_AC || parent_->profile()==Profile::MHI_AC || parent_->profile()==Profile::CN105_AC || is_gree_midea(parent_->profile())))
     t.set_supported_swing_modes({CLIMATE_SWING_OFF,CLIMATE_SWING_VERTICAL,CLIMATE_SWING_HORIZONTAL,CLIMATE_SWING_BOTH});
   t.add_feature_flags(CLIMATE_SUPPORTS_CURRENT_TEMPERATURE);
-  t.set_visual_min_temperature(16); t.set_visual_max_temperature(30); t.set_visual_temperature_step(1);
+  t.set_visual_min_temperature(16); t.set_visual_max_temperature(30); t.set_visual_temperature_step(parent_ && parent_->profile()==Profile::FUJITSU_AC ? 0.5f : 1.f);
   return t;
 }
 void AutoClimate::control(const ClimateCall &call) {
   int fan=-1;
   if(call.get_fan_mode()) {
     switch(*call.get_fan_mode()) {case CLIMATE_FAN_LOW:fan=1;break;case CLIMATE_FAN_MEDIUM:fan=2;break;
-    case CLIMATE_FAN_HIGH:fan=3;break;case CLIMATE_FAN_AUTO:fan=0;break;default:return;}
+    case CLIMATE_FAN_HIGH:fan=3;break;case CLIMATE_FAN_AUTO:fan=0;break;case CLIMATE_FAN_QUIET:fan=4;break;default:return;}
   }
   parent_->request_climate(call.get_mode() ? from_native(*call.get_mode()) : -1,
                            call.get_target_temperature().value_or(NAN),fan);
-  if (call.get_swing_mode() && (parent_->profile() == Profile::TAI_AC || parent_->profile()==Profile::CN105_AC || parent_->profile()==Profile::X50_AC)) {
+  if (call.get_swing_mode() && (parent_->profile()==Profile::FUJITSU_AC || parent_->profile() == Profile::TAI_AC || parent_->profile()==Profile::MHI_AC || parent_->profile()==Profile::CN105_AC || parent_->profile()==Profile::X50_AC || is_gree_midea(parent_->profile()))) {
     const auto swing = *call.get_swing_mode();
     parent_->request_swing(false, swing == CLIMATE_SWING_VERTICAL || swing == CLIMATE_SWING_BOTH);
     parent_->request_swing(true, swing == CLIMATE_SWING_HORIZONTAL || swing == CLIMATE_SWING_BOTH);
@@ -84,7 +91,8 @@ void ApplianceAuto::setup() {
   if(nvs_open("alefa-auto",NVS_READONLY,&h)==ESP_OK) {
     size_t len=sizeof(stored_); StoredProfile p{};
     if(nvs_get_blob(h,"profile",&p,&len)==ESP_OK && len==sizeof(p) && p.magic==stored_.magic &&
-       p.type>=Profile::TAI_AC && p.type<=Profile::X50_AC && p.inverted<=1 && p.brand[39]==0 && p.model[39]==0)
+       p.type>=Profile::TAI_AC && p.type<=Profile::MIDEA_AC && p.inverted<=1 &&
+       (!is_gree_midea(p.type) || !p.inverted) && p.brand[39]==0 && p.model[39]==0)
       stored_=p;
     nvs_close(h);
   }
@@ -92,7 +100,12 @@ void ApplianceAuto::setup() {
   climate_->set_internal(!is_ac(profile()));
   fan_->apply_profile(profile());
   if (ac_fan_ != nullptr) ac_fan_->apply_profile(profile());
-  for (auto *entity : service_switches_) entity->apply_profile(profile());
+  for (auto *entity : service_switches_) {
+    entity->apply_profile(profile());
+    const auto id=entity->service_id();
+    if(entity->ac_switch() && (fu_supports(id) || (is_gree_midea(profile()) && (id==14 || id==16))))
+      entity->set_internal(false);
+  }
   for (auto *entity : service_numbers_) entity->apply_profile(profile());
   for (auto *entity : service_binary_sensors_) entity->apply_profile(profile());
   for (auto *entity : service_selects_) entity->apply_profile(profile());
@@ -118,7 +131,68 @@ void ApplianceAuto::setup() {
     if(model_sensor_) model_sensor_->publish_state(stored_.model);
   }
   rx_.reserve(256);
-  begin_probe_(configured() ? (profile()==Profile::X50_AC ? 6 : profile()==Profile::CN105_AC ? 4 : profile()==Profile::S21_AC ? 2 : 0)+stored_.inverted : 0);
+  spi_started_=mhi::start(profile()==Profile::MHI_AC);
+  listening_=true; listen_since_=millis();
+  if(!spi_started_) ESP_LOGE(TAG,"SPI2/RMT unavailable");
+  if(!spi_started_ && profile()==Profile::MHI_AC) { snapshot_("spi_error"); return; }
+  snapshot_("detecting");
+}
+bool ApplianceAuto::mhi_loop_() {
+  mhi::Sample sample;
+  const bool saved=profile()==Profile::MHI_AC;
+  const bool received=spi_started_ && mhi::latest(sample);
+  const uint32_t now=millis();
+  const bool fresh=received && uint32_t(now-sample.at)<mhi::STALE_MS;
+  if(saved || fresh || (spi_started_ && mhi::clock_recent(now) && !online_)) {
+    if(!listening_) {
+      resume_probe_=!saved;
+      mhi::passive(); listening_=true; waiting_=false; commands_.clear();
+      beeper_armed_=false; online_=false; control_ready_=false; generation_.fetch_add(1);
+      phase_=Phase::REGISTER; next_ms_=now;
+    }
+    listen_since_=now;
+    if(fresh) {
+      if(configured() && !saved) {
+        if(!mismatch_) { mismatch_=true; snapshot_("profile_mismatch"); }
+        return true;
+      }
+      if(!online_) {
+        if(int32_t(now-next_ms_)<0 && !saved) return true;
+        detected_=StoredProfile{};
+        detected_.type=Profile::MHI_AC;
+        std::strcpy(detected_.brand,"Mitsubishi Heavy Industries");
+        std::strcpy(detected_.model,"CNS SPI");
+        wire_x50_=wire_cn105_=wire_s21_=false;
+        state_=State{}; capabilities_=ServiceCapabilities{};
+        sample.apply(state_); mhi_bytes_=sample.bytes;
+        ESP_LOGI(TAG,"Verified MHI CNS SPI, %u bytes",unsigned(mhi_bytes_));
+        accept_profile_();
+      } else {
+        last_status_ms_=sample.at;
+        if(mhi_bytes_!=sample.bytes || uint32_t(now-last_poll_ms_)>=500) {
+          last_poll_ms_=now; mhi_bytes_=sample.bytes;
+          sample.apply(state_); publish_state_(state_); snapshot_("connected");
+        }
+      }
+    } else if(online_ && uint32_t(now-last_status_ms_)>=mhi::STALE_MS) {
+      online_=false; mhi_bytes_=0; phase_=Phase::REGISTER;
+      pending_fan_=-1; pending_swing_=-1; pending_mode_=-1; target_dirty_=false;
+      generation_.fetch_add(1); state_=State{};
+      climate_->current_temperature=NAN; climate_->publish_state();
+      snapshot_("detecting");
+    }
+    return true;
+  }
+  if(!listening_) return false;
+  if(spi_started_ && uint32_t(now-listen_since_)<1200) return true;
+  auto *bus=static_cast<uart::IDFUARTComponent *>(parent_);
+  if(uart_set_pin(static_cast<uart_port_t>(bus->get_hw_serial_number()),20,19,-1,-1)!=ESP_OK) {
+    snapshot_("uart_error"); mark_failed(); return true;
+  }
+  listening_=false;
+  begin_probe_(resume_probe_ ? candidate_ : ac_uart::initial(profile(),stored_.inverted));
+  resume_probe_=false;
+  return false;
 }
 bool ApplianceAuto::save_profile_() {
   nvs_handle_t h; if(nvs_open("alefa-auto",NVS_READWRITE,&h)!=ESP_OK) return false;
@@ -126,21 +200,40 @@ bool ApplianceAuto::save_profile_() {
       nvs_set_u32(h,"reset-ok",0)==ESP_OK && nvs_commit(h)==ESP_OK;
   nvs_close(h); return ok;
 }
-void ApplianceAuto::clear_profile() {
+bool ApplianceAuto::clear_profile() {
+  // Mark intentional re-identification before removing the profile. Never
+  // erase the namespace, network settings, fabric data or board identity.
+  nvs_handle_t h;
+  if(nvs_open("alefa-auto",NVS_READWRITE,&h)!=ESP_OK)return false;
+  bool ok=nvs_set_u32(h,"reset-ok",0x0601a1ef)==ESP_OK;
+  if(ok) {
+    const auto err=nvs_erase_key(h,"profile");
+    ok=(err==ESP_OK || err==ESP_ERR_NVS_NOT_FOUND) && nvs_commit(h)==ESP_OK;
+  }
+  nvs_close(h);
+  if(!ok)return false;
+  mhi::silence();
   control_ready_.store(false);
   beeper_armed_=false;
   online_=false; commands_.clear(); generation_.fetch_add(1);
-  nvs_handle_t h;
-  if(nvs_open("alefa-auto",NVS_READWRITE,&h)==ESP_OK) {
-    nvs_erase_all(h); nvs_set_u32(h,"reset-ok",0x0601a1ef); nvs_commit(h); nvs_close(h);
+  return true;
+}
+void ApplianceAuto::reidentify() {
+  if(rebooting_)return;
+  if(!clear_profile()) {
+    ESP_LOGE(TAG,"Cannot clear the appliance profile, skipping reboot");
+    return;
   }
+  rebooting_=true;
+  ESP_LOGI(TAG,"Appliance profile cleared, restarting discovery");
+  App.safe_reboot();
 }
 bool ApplianceAuto::set_wire_(bool s21,bool inverted) {
   auto *bus=static_cast<uart::IDFUARTComponent *>(parent_);
   bus->set_flush_timeout(100);
   bus->flush(); bus->flush_input();
-  bus->set_baud_rate((s21 || wire_cn105_) ? 2400 : 9600); bus->set_data_bits(8);
-  bus->set_parity((s21 || wire_cn105_ || wire_x50_) ? uart::UART_CONFIG_PARITY_EVEN : uart::UART_CONFIG_PARITY_NONE);
+  bus->set_baud_rate((s21 || wire_cn105_) ? 2400 : candidate_==ac_uart::GREE ? 4800 : 9600); bus->set_data_bits(8);
+  bus->set_parity((s21 || wire_cn105_ || wire_x50_ || candidate_==ac_uart::GREE) ? uart::UART_CONFIG_PARITY_EVEN : uart::UART_CONFIG_PARITY_NONE);
   bus->set_stop_bits(s21 ? 2 : 1);
   if(bus->apply_settings_live()!=ESP_OK) return false;
   if(uart_set_line_inverse(static_cast<uart_port_t>(bus->get_hw_serial_number()),
@@ -151,7 +244,13 @@ void ApplianceAuto::begin_probe_(uint8_t candidate) {
   control_ready_.store(false);
   beeper_armed_=false;
   generation_.fetch_add(1);
-  online_=false; commands_.clear(); waiting_=false; candidate_=candidate%8; wire_cn105_=candidate_>=4 && candidate_<6; wire_x50_=candidate_>=6;
+  online_=false; commands_.clear(); waiting_=false;
+  // Never try inverted Fujitsu on a saved non-Fujitsu bus.
+  candidate_=candidate%((!configured()||profile()==Profile::FUJITSU_AC)?ac_uart::FUJITSU+1:ac_uart::FUJITSU);
+  wire_cn105_=candidate_>=4 && candidate_<6; wire_x50_=candidate_>=6 && candidate_<8;
+  pending_mode_=-1;target_dirty_=false;pending_fan_=-1;pending_swing_=-1;
+  fu_=fujitsu::Session{};
+  ac_bus_=ac_uart::Session{};
   capabilities_=ServiceCapabilities{};
   if(is_ac(profile()) && std::isfinite(state_.temperature)) {
     state_.temperature=NAN; climate_->current_temperature=NAN; climate_->publish_state();
@@ -164,15 +263,228 @@ void ApplianceAuto::begin_probe_(uint8_t candidate) {
       });
     }
   }
+  state_=State{}; temperature_ms_=0;
   detected_=StoredProfile{}; detected_.inverted=candidate_&1;
+  if(candidate_==ac_uart::FUJITSU) {
+    phase_=Phase::REGISTER;
+    // The C3 uses a standard UART with both signals inverted. GPIO20/19
+    // remain attached to the same UART via uart_set_pin() in mhi_loop_().
+    if(!set_wire_(false,true)){mhi::passive();snapshot_("uart_error");mark_failed();return;}
+    detected_.inverted=1;
+    next_ms_=millis();
+    ESP_LOGI(TAG,"Fujitsu TFSXW1: inverted 9600 8N1, Init1/Init2/CAP/A/B");
+    snapshot_(mismatch_ ? "profile_mismatch" : "fujitsu_init");
+    return;
+  }
   phase_=(candidate_<2 || wire_cn105_ || wire_x50_) ? Phase::REGISTER : Phase::STATUS1;
-  if(wire_x50_) {state_=State{}; detected_.type=Profile::X50_AC; std::strcpy(detected_.brand,"Daikin (X50A)");}
+  if(ac_uart::selected(candidate_)) {
+    detected_.inverted=0;
+    // Only a pair of validated indoor replies may populate detected_.type.
+  }
+  else if(wire_x50_) { detected_.type=Profile::X50_AC; std::strcpy(detected_.brand,"Daikin (X50A)");}
   else if(wire_cn105_) { detected_.type=Profile::CN105_AC; std::strcpy(detected_.brand,"Mitsubishi Electric"); }
   else if(candidate_>=2) { detected_.type=Profile::S21_AC; std::strcpy(detected_.brand,"Daikin (S21)"); }
-  if(!set_wire_(candidate_>=2 && candidate_<4,candidate_&1)) { snapshot_("uart_error"); mark_failed(); return; }
+  if(!set_wire_(candidate_>=2 && candidate_<4,detected_.inverted)) { snapshot_("uart_error"); mark_failed(); return; }
   next_ms_=millis()+300; snapshot_(mismatch_ ? "profile_mismatch" : "detecting");
 }
+void ApplianceAuto::fujitsu_next_() {
+  using fujitsu::Step;
+  // Like the C3, drain pending controls before the next scheduled poll.
+  // A reconnect may only resume unsent actions for this same recent unit.
+  if(fu_.step==Step::A || fu_.step==Step::B) {
+    if(fu_.resume && (mismatch_ || uint32_t(millis()-last_status_ms_)>=10000 ||
+       fujitsu::feature_mask(capabilities_)!=stored_.fu_features)){
+      fu_.resume=false;commands_.clear();
+    }
+    if((control_allowed_() || fu_.resume) && !commands_.empty()){
+      auto write=fujitsu::take_one(commands_.front(),state_,fu_.written);
+      if(commands_.front().empty())commands_.pop_front();
+      if(!write.empty() && fujitsu::append_written(fu_.written,write)){
+        fu_.step=Step::WRITE;
+        send_(std::move(write),Purpose::WRITE);return;
+      }
+    }
+    if(!fu_.written.empty())fu_.step=Step::VERIFY;
+    else fu_.resume=false;
+  }
+  auto frame=fu_.step==Step::VERIFY?fujitsu::verify_query(fu_.written):fujitsu::query(fu_.step);
+  if(frame.empty()){begin_probe_(ac_uart::FUJITSU);return;}
+  send_(std::move(frame),phase_==Phase::READY?Purpose::POLL:Purpose::PROBE);
+}
+
+void ApplianceAuto::fujitsu_complete_(bool ok,const std::vector<uint8_t>&frame) {
+  using fujitsu::Step;
+  const uint32_t now=millis();
+  next_ms_=fujitsu::next_request_ms(sent_ms_,now);
+  const bool handshake=fu_.step==Step::INIT1 || fu_.step==Step::INIT2 || fu_.step==Step::CAP;
+  const bool rejected=ok && frame.size()>=8 && frame[5]!=1;
+  if(!ok || rejected) {
+    if(handshake || ++fu_.missed>=fujitsu::MAX_MISSED) {
+      // New installations still need a bounded search across other brands.
+      if(!configured() && ++fu_.init_attempts>=3){begin_probe_(0);return;}
+      const bool resume=(fu_.resume || (phase_==Phase::READY && online_)) &&
+          !mismatch_ && !commands_.empty() && uint32_t(now-last_status_ms_)<10000;
+      const uint8_t attempts=fu_.init_attempts;
+      if(!resume)commands_.clear();
+      if(online_) {
+        ESP_LOGW(TAG,"Fujitsu: five unanswered requests, restarting Init1");
+        generation_.fetch_add(1);
+        climate_->current_temperature=NAN;climate_->publish_state();
+      }
+      online_=false;control_ready_.store(false);phase_=Phase::REGISTER;
+      fu_=fujitsu::Session{};fu_.init_attempts=attempts;fu_.resume=resume;
+      capabilities_=ServiceCapabilities{};
+      next_ms_=now;snapshot_(mismatch_?"profile_mismatch":"fujitsu_init");return;
+    }
+    if(fu_.step==Step::WRITE){
+      // ACK loss is not evidence that the write failed. Read it back.
+      ESP_LOGW(TAG,"Fujitsu: missing or negative write ACK, verifying");
+      fu_.step=fu_.poll;
+    } else if(fu_.step==Step::VERIFY) {
+      fu_.written.clear();fu_.resume=false;
+      fu_.recovering=true;control_ready_.store(false);
+      fu_.step=fu_.poll=Step::A;
+    }
+    // A lost status response keeps the same group for the next request.
+    return;
+  }
+  switch(fu_.step) {
+    case Step::INIT1:fu_.step=Step::INIT2;return;
+    case Step::INIT2:
+      fu_.step=Step::CAP;snapshot_(mismatch_?"profile_mismatch":"fujitsu_cap");return;
+    case Step::CAP:
+      fujitsu::features(Step::CAP,frame,capabilities_);
+      fu_.step=fu_.poll=Step::A;
+      ESP_LOGI(TAG,"Fujitsu: CAP received, starting A/B polling");
+      break;
+    case Step::A: {
+      State sample=state_;
+      if(!fujitsu::status(frame,capabilities_,sample)){
+        fujitsu_complete_(false,{});return;
+      }
+      fu_.recovering=false;
+      fu_.step=fu_.poll=Step::B;
+      if(phase_!=Phase::READY) {
+        state_=sample;
+        if(++fu_.samples>=2){
+          detected_.type=Profile::FUJITSU_AC;detected_.inverted=1;
+          std::strcpy(detected_.brand,"Fujitsu");
+          std::strcpy(detected_.model,"UTY-TFSXW1 compatible");
+          detected_.fu_features=fujitsu::feature_mask(capabilities_);
+          accept_profile_();
+        }
+      } else {
+        online_=true;last_status_ms_=last_poll_ms_=now;publish_state_(sample);snapshot_("connected");
+      }
+      break;
+    }
+    case Step::B: {
+      State sample=state_;
+      fujitsu::auxiliary(frame,capabilities_,sample);
+      fu_.step=fu_.poll=Step::A;
+      if(phase_==Phase::READY){
+        publish_state_(sample);snapshot_("connected");
+      }else state_=sample;
+      break;
+    }
+    case Step::WRITE:
+      fu_.step=fu_.poll;
+      break;
+    case Step::VERIFY: {
+      State sample=state_;
+      if(!fujitsu::confirmed(fu_.written,frame))
+        ESP_LOGW(TAG,"Fujitsu readback differs from request, using returned values");
+      if(!fujitsu::apply_readback(frame,capabilities_,sample)){
+        fujitsu_complete_(false,{});return;
+      }
+      fu_.written.clear();fu_.resume=false;
+      fu_.step=fu_.poll;
+      if(phase_==Phase::READY){
+        publish_state_(sample);snapshot_("connected");
+      }else state_=sample;
+      break;
+    }
+  }
+  fu_.missed=0;
+}
+
+bool ApplianceAuto::fujitsu_control_(int power,int mode,float target,int fan) {
+  Mode previous=fujitsu::planned_mode(fu_.written,state_.fu_mode);
+  if(!commands_.empty())previous=fujitsu::planned_mode(commands_.back(),previous);
+  auto frame=fujitsu::control(state_,previous,power,mode,target,fan);
+  if(frame.empty())return false;
+  if(power==0 || mode==0)commands_.clear();
+  enqueue_(std::move(frame));return true;
+}
+void ApplianceAuto::ac_uart_next_() {
+  using ac_uart::Step;
+  const bool probing=phase_!=Phase::READY;
+  if(!probing) {
+    if(ac_bus_.step==Step::CLEAR) {
+      // Clear Gree's update marker exactly once, with the same settings.
+      auto clear=gree::clear(request_);
+      if(clear.empty()) { begin_probe_(candidate_);return; }
+      ac_bus_.g.rx.clear();
+      send_(std::move(clear),Purpose::WRITE);return;
+    }
+    if(ac_bus_.step==Step::IDLE) {
+      if(ac_bus_.pending.any()) {
+        auto write=ac_bus_.write(candidate_,state_);
+        if(!write.empty()) {
+          ac_bus_.step=Step::APPLY;
+          send_(std::move(write),Purpose::WRITE);return;
+        }
+        ESP_LOGW(TAG,"Discarded invalid AC setting; refreshing indoor state");
+      } else if(uint32_t(millis()-last_poll_ms_)<(candidate_==ac_uart::GREE ? 900U : 3000U)) {
+        return;
+      }
+    }
+  }
+  send_(ac_bus_.query(candidate_),probing?Purpose::PROBE:Purpose::POLL);
+}
+void ApplianceAuto::ac_uart_complete_(bool ok,const State &sample) {
+  using ac_uart::Step;
+  waiting_=false;
+  const bool gree_bus=candidate_==ac_uart::GREE;
+  const uint32_t now=millis();
+  // Allow UART turn-around even with late replies. Gree needs >=300 ms
+  // between frame starts, including the two parts of a setting change.
+  const uint32_t gap=gree_bus?350U:300U;
+  next_ms_=uint32_t(now-sent_ms_)+75<gap ? sent_ms_+gap : now+75;
+  if(purpose_==Purpose::PROBE) {
+    if(!ok) {
+      if(phase_==Phase::STATUS1 && !ac_bus_.retried) {
+        ac_bus_.retried=true;
+        if(gree_bus)ac_bus_.g.short_poll=true; // Midea alternates query versions.
+        return;
+      }
+      begin_probe_(candidate_+1);return;
+    }
+    if(phase_==Phase::STATUS1) { phase_=Phase::STATUS2;return; }
+    if(phase_!=Phase::STATUS2) { begin_probe_(candidate_);return; }
+    detected_.type=gree_bus ? Profile::GREE_AC : Profile::MIDEA_AC;
+    std::strcpy(detected_.brand,gree_bus?"Gree":"Midea");
+    std::strcpy(detected_.model,gree_bus?"Gree UART":"Midea AC UART");
+    state_=sample;
+    ESP_LOGI(TAG,"Verified %s, %s",detected_.model,
+        gree_bus?(ac_bus_.g.short_poll?"4800 8E1 LEN 2C":"4800 8E1 LEN 2F"):"9600 8N1");
+    accept_profile_();return;
+  }
+  if(purpose_==Purpose::WRITE) {
+    // Some units acknowledge only queries. Never repeat a write or assume
+    // a write reply proves the setting changed. Always poll before the next.
+    if(!ok)ESP_LOGW(TAG,"No AC write reply; requesting actual state");
+    ac_bus_.step=gree_bus && ac_bus_.step==Step::APPLY ? Step::CLEAR : Step::VERIFY;
+    return;
+  }
+  if(!ok) { begin_probe_(candidate_);return; }
+  ac_bus_.step=Step::IDLE;
+  last_status_ms_=last_poll_ms_=now;
+  publish_state_(sample);snapshot_("connected");
+}
 void ApplianceAuto::probe_next_() {
+  if(ac_uart::selected(candidate_)){ac_uart_next_();return;}
+  if(candidate_==ac_uart::FUJITSU){fujitsu_next_();return;}
   if(wire_x50_) {
     const uint8_t cmd=phase_==Phase::REGISTER?0xaa:phase_==Phase::MODEL?0xba:phase_==Phase::SERVICES?0xbb:0xca;
     send_(x50_query(cmd),Purpose::PROBE);return;
@@ -182,7 +494,7 @@ void ApplianceAuto::probe_next_() {
   }
   switch(phase_) {
   case Phase::REGISTER: send_(tai_request(0,0),Purpose::PROBE); break;
-  case Phase::ID1: case Phase::ID2: send_(tai_request(0,4),Purpose::PROBE); break;
+  case Phase::ID1: case Phase::ID2: case Phase::VERIFY_ID: send_(tai_request(0,4),Purpose::PROBE); break;
   case Phase::BRAND: send_(tai_request(0,5),Purpose::PROBE); break;
   case Phase::MODEL: send_(wire_s21_ ? s21_request('F','C') : tai_request(0,6),Purpose::PROBE); break;
   case Phase::SERVICES: send_(tai_request(0,7),Purpose::PROBE); break;
@@ -194,83 +506,114 @@ void ApplianceAuto::probe_next_() {
 void ApplianceAuto::send_(std::vector<uint8_t> frame,Purpose purpose) {
   static_cast<uart::IDFUARTComponent *>(parent_)->flush_input();
   request_=std::move(frame); rx_.clear(); s21_ack_=false; purpose_=purpose;
-  write_array(request_); waiting_=true; sent_ms_=millis();
+  write_array(request_);waiting_=true;sent_ms_=millis();
 }
 void ApplianceAuto::receive_() {
-  // Bounded work per loop and bounded packet storage, including on a noisy wire.
+  const bool ac=ac_uart::selected(candidate_);
+  const bool fu=candidate_==ac_uart::FUJITSU;
+  const uint32_t limit=ac ? ac_uart::TIMEOUT_MS : wire_cn105_ ? 2000U : 700U;
+  // C3 drains queued bytes first, then checks for a missing response.
+  // Other protocols retain their original strict receive deadline.
+  auto expired=[&](){
+    return waiting_ && !fu && uint32_t(millis()-sent_ms_)>limit;
+  };
   uint8_t b; size_t budget=256;
-  while(available() && budget-- && read_byte(&b)) {
-    if(wire_x50_) {
-      if(!waiting_)continue;
-      if(rx_.empty()&&b!=6)continue;
-      rx_.push_back(b);
-      if(rx_.size()==3&&(rx_[2]<6||rx_[2]>64)){rx_.clear();continue;}
-      if(rx_.size()>=6&&rx_.size()==rx_[2]) {
-        if(x50_valid(rx_,request_[1])){auto f=rx_;complete_(true,f);return;}
-        rx_.clear();
+  while(budget-- && available() && !expired() && read_byte(&b)) {
+    if(expired())break;
+    if(ac) {
+      State sample;
+      if(waiting_ && ac_bus_.feed(candidate_,b,millis(),sample)) {
+        ac_uart_complete_(true,sample);return;
       }
-    } else if(wire_cn105_) {
-      if(!waiting_) continue;
-      if(rx_.empty() && b!=0xfc) continue;
+      continue;
+    }
+    if(candidate_==ac_uart::FUJITSU) {
+      if(waiting_ && fujitsu::feed(fu_,rx_,request_,b,millis())) {
+        auto frame=rx_;complete_(true,frame);return;
+      }
+      continue;
+    }
+    if(wire_x50_ || wire_cn105_) {
+      if(!waiting_)continue;
+      // Search complete suffixes. A truncated frame or stray sync byte must
+      // not swallow the following valid answer to this particular command.
+      const uint8_t sync=wire_x50_?6:0xfc;
+      const uint8_t cmd=wire_x50_?request_[1]:request_[1]==0x5a?0x7a:request_[1]==0x41?0x61:0x62;
+      if(rx_.empty() && b!=sync)continue;
+      if(rx_.size()>=(wire_x50_?64U:22U))rx_.erase(rx_.begin());
       rx_.push_back(b);
-      if(rx_.size()==5 && rx_[4]>16) {rx_.clear();continue;}
-      if(rx_.size()>=6 && rx_.size()==size_t(rx_[4])+6) {
-        const uint8_t expected=request_[1]==0x5a ? 0x7a : request_[1]==0x41 ? 0x61 : 0x62;
-        bool ok=cn_valid(rx_,expected);
-        if(expected==0x62) ok=ok && rx_[4]==16 && rx_[5]==request_[5];
-        if(ok) {auto f=rx_;complete_(true,f);return;}
-        rx_.clear(); // Ignore echoes and unrelated responses until timeout.
+      for(size_t i=0;i+6<=rx_.size();++i) {
+        if(rx_[i]!=sync || rx_[i+1]!=cmd)continue;
+        const size_t length=wire_x50_?rx_[i+2]:size_t(rx_[i+4])+6;
+        if(length!=rx_.size()-i)continue;
+        std::vector<uint8_t> frame(rx_.begin()+i,rx_.end());
+        if(wire_x50_ ? !x50_valid(frame,cmd) : !cn_valid(frame,cmd))continue;
+        if(wire_cn105_ && cmd==0x62 && (frame[4]!=16 || frame[5]!=request_[5]))continue;
+        complete_(true,frame);return;
       }
     } else if(wire_s21_) {
-      if(!waiting_) continue;
-      if(rx_.empty()) {
-        if(b==0x15) { complete_(false); return; }
-        if(b==6) {
-          s21_ack_=true;
-          if(purpose_==Purpose::WRITE) { complete_(true); return; }
-          continue;
-        }
-        if(b!=2 || !s21_ack_) continue;
+      if(!waiting_)continue;
+      // S21 requires a standalone ACK followed by the expected message.
+      // Never search arbitrary payloads for 0x06 (also the TaiSEIA length
+      // byte). A single local echo before or after the ACK is harmless.
+      if(rx_.empty() && b!=2) {
+        if(b!=6 || s21_ack_) {complete_(false);return;}
+        s21_ack_=true;
+        if(purpose_==Purpose::WRITE){complete_(true);return;}
+        continue;
       }
       rx_.push_back(b);
-      if(rx_.size()>64) { complete_(false); return; }
-      if(b==3 && rx_.size()>1) {
-        const char response_command=request_[1]+1;
-        const bool ok=s21_valid(rx_,response_command,request_[2],4);
-        if(ok) {
-          auto frame=rx_;
-          // Match the upstream documented 45 ms response ACK delay.
-          set_timeout("s21_ack",45,[this](){ write_byte(6); });
-          complete_(true,frame);
-        } else complete_(false);
-        return;
+      if(rx_==request_) {rx_.clear();continue;}
+      if(rx_.size()<9)continue;
+      if(s21_ack_ && s21_valid(rx_,request_[1]+1,request_[2],4)) {
+        auto frame=rx_;
+        set_timeout("s21_ack",45,[this,slot=candidate_](){
+          if(!listening_ && wire_s21_ && slot==candidate_)write_byte(6);
+        });
+        complete_(true,frame);return;
       }
+      complete_(false);return;
     } else {
-      if(rx_.empty() && (b<5 || b>200)) continue;
+      const bool live=phase_==Phase::READY && online();
+      if(!waiting_ && !live)continue;
+      const bool services=waiting_ && purpose_==Purpose::PROBE && phase_==Phase::SERVICES;
+      if(rx_.size()>=200)rx_.erase(rx_.begin());
       rx_.push_back(b);
-      if(rx_.size()==rx_[0]) {
-        // Ignore exact read-query echoes; never accept echoed 0xffff as status.
-        bool match=waiting_ && tai_valid(rx_) && rx_[1]==request_[1] && rx_[2]==request_[2];
-        if (waiting_ && purpose_ == Purpose::PROBE && phase_ == Phase::SERVICES) {
+      for(size_t i=0;i+5<=rx_.size();++i) {
+        const size_t n=rx_.size()-i;
+        if(rx_[i]!=n)continue;
+        const bool status=rx_[i+1]==0 && rx_[i+2]==8 && n>=7 && (n-4)%3==0;
+        const bool reply=waiting_ && n>=6 && rx_[i+1]==request_[1] && rx_[i+2]==request_[2];
+        if(!services && !reply && !(live && status))continue;
+        if(xor_sum(rx_.data()+i,n)!=0)continue;
+        std::vector<uint8_t> frame(rx_.begin()+i,rx_.end());
+        if(purpose_!=Purpose::WRITE && frame==request_)continue;
+        if(services) {
           ServiceCapabilities candidate;
-          match = tai_capabilities(rx_, candidate);
-        }
-        const bool echo=purpose_!=Purpose::WRITE && rx_==request_;
-        if(match && !echo) { auto frame=rx_; complete_(true,frame); return; }
-        if (configured() && phase_ == Phase::READY && !wire_s21_) {
-          State updated;
-          if (tai_update(rx_, profile(), state_, updated)) {
-            online_=true; last_status_ms_=millis(); publish_state_(updated); snapshot_("connected");
+          if(!tai_capabilities(frame,candidate))continue;
+        } else if(reply) {
+          if(frame[1]==0 && ((frame[2]==4 && n!=6) || (frame[2]==8 && !status)))continue;
+        } else {
+          State updated;bool conflict=false;
+          if(tai_update(frame,profile(),state_,updated,&conflict)) {
+            last_status_ms_=millis(); publish_state_(updated); snapshot_("connected");
+          } else if(conflict) {
+            begin_probe_(candidate_);return;
           }
+          rx_.clear();break;
         }
-        rx_.clear();
+        complete_(true,frame);return;
       }
     }
   }
-  if(waiting_ && uint32_t(millis()-sent_ms_)>(wire_cn105_ ? 2000U : 700U)) complete_(false);
+  if(expired() || (fu && waiting_ && uint32_t(millis()-sent_ms_)>=fujitsu::RESPONSE_MS)) {
+    if(ac)ac_uart_complete_(false,State{});
+    else complete_(false);
+  }
 }
 void ApplianceAuto::complete_(bool ok,const std::vector<uint8_t>&frame) {
   waiting_=false; rx_.clear(); next_ms_=millis()+100;
+  if(candidate_==ac_uart::FUJITSU){fujitsu_complete_(ok,frame);return;}
   if(purpose_==Purpose::WRITE) {
     if(!ok) {
       ESP_LOGW(TAG,"Control acknowledgement missing; discarding remaining commands");
@@ -309,8 +652,8 @@ void ApplianceAuto::complete_(bool ok,const std::vector<uint8_t>&frame) {
       if(wire_x50_ && uint32_t(millis()-temperature_ms_)>=20000)s.temperature=NAN;
       online_=true; last_status_ms_=millis(); publish_state_(s); snapshot_("connected");
       if(wire_x50_)x50_telemetry_(0xbd);
-      if(wire_s21_ || wire_cn105_) set_timeout("temperature",150,[this](){
-        if(!waiting_ && commands_.empty() && phase_==Phase::READY) send_(wire_cn105_ ? cn_query(3) : s21_request('R','H'),Purpose::TEMPERATURE);
+      if(wire_s21_ || wire_cn105_) set_timeout("temperature",150,[this,slot=candidate_](){
+        if(!listening_ && slot==candidate_ && online() && !waiting_ && commands_.empty() && phase_==Phase::READY) send_(wire_cn105_ ? cn_query(3) : s21_request('R','H'),Purpose::TEMPERATURE);
       });
     } else {
       // Re-handshake before accepting any more controls, including after hot swapping.
@@ -358,14 +701,28 @@ void ApplianceAuto::complete_(bool ok,const std::vector<uint8_t>&frame) {
     return;
   }
   switch(phase_) {
-  case Phase::REGISTER: phase_=Phase::ID1; break; // registration metadata is optional
+  case Phase::REGISTER:
+    // TaiXia registration optionally carries a big-endian SA ID at 6..7.
+    // Only use a supplied ID as a consistency check, never as identification.
+    if(ok && frame.size()>=11 && frame[6]==0 && frame[7]!=0 && frame[7]!=0xff) {
+      if(frame[7]!=1 && frame[7]!=4) {begin_probe_(candidate_+1);return;}
+      detected_.type=frame[7]==1 ? Profile::TAI_AC : Profile::TAI_DEHUM;
+    }
+    phase_=Phase::ID1; break;
   case Phase::ID1:
+    if(ok && detected_.type!=Profile::UNKNOWN && tai_identity(frame)!=detected_.type) {
+      begin_probe_(candidate_+1);return;
+    }
     detected_.type=ok ? tai_identity(frame) : Profile::UNKNOWN;
     if(detected_.type==Profile::UNKNOWN) { begin_probe_(candidate_+1); return; }
     phase_=Phase::ID2; break;
   case Phase::ID2:
     if(!ok || tai_identity(frame)!=detected_.type) { begin_probe_(candidate_+1); return; }
     phase_=Phase::BRAND; break;
+  case Phase::VERIFY_ID:
+    // Class must agree both before and after the two complete status reads.
+    if(!ok || tai_identity(frame)!=detected_.type) { begin_probe_(candidate_+1);return; }
+    accept_profile_();return;
   case Phase::BRAND: {
     auto brand=ok ? tai_text(frame,5) : std::string();
     std::strncpy(detected_.brand,brand.c_str(),39); phase_=Phase::MODEL; break;
@@ -396,7 +753,7 @@ void ApplianceAuto::complete_(bool ok,const std::vector<uint8_t>&frame) {
     state_=s;
     if(phase_==Phase::STATUS1) phase_=Phase::STATUS2;
     else if(wire_s21_) phase_=Phase::MODEL;
-    else { accept_profile_(); return; }
+    else phase_=Phase::VERIFY_ID;
     break;
   default: break;
   }
@@ -410,9 +767,18 @@ void ApplianceAuto::accept_profile_() {
   }
   const bool brand_changed=stored_.brand[0] && detected_.brand[0] && std::strcmp(stored_.brand,detected_.brand)!=0;
   const bool model_changed=stored_.model[0] && detected_.model[0] && std::strcmp(stored_.model,detected_.model)!=0;
-  if(profile()!=detected_.type || stored_.inverted!=detected_.inverted || brand_changed || model_changed) {
+  const bool features_changed=profile()==Profile::FUJITSU_AC && stored_.fu_features!=detected_.fu_features;
+  const bool migrate_fu=profile()==Profile::FUJITSU_AC && detected_.type==profile() &&
+      !stored_.inverted && detected_.inverted==1 && !brand_changed && !model_changed && !features_changed;
+  if(migrate_fu) {
+    if(!save_profile_()){
+      begin_probe_(ac_uart::FUJITSU);snapshot_("storage_error");return;
+    }
+    stored_.inverted=1;
+  }
+  if(profile()!=detected_.type || stored_.inverted!=detected_.inverted || brand_changed || model_changed || features_changed) {
     mismatch_=true; online_=false; snapshot_("profile_mismatch");
-    // Preserve the commissioned descriptor. Only the physical factory reset clears it.
+    // Preserve the commissioned descriptor until explicit re-identification.
     next_ms_=millis()+5000; phase_=Phase::ID1;
     begin_probe_(candidate_); next_ms_=millis()+5000; return;
   }
@@ -445,10 +811,20 @@ bool ApplianceAuto::send_handshake_beeper_() {
   return true;
 }
 bool ApplianceAuto::control_allowed_() const {
-  return configured() && online_ && !mismatch_ && phase_==Phase::READY && uint32_t(millis()-last_status_ms_)<15000;
+  return configured() && online_ && !mismatch_ && phase_==Phase::READY &&
+         !(profile()==Profile::FUJITSU_AC && fu_.recovering) &&
+         uint32_t(millis()-last_status_ms_)<(profile()==Profile::MHI_AC ? mhi::STALE_MS : 15000);
 }
 void ApplianceAuto::enqueue_(std::vector<uint8_t> frame) {
   if(frame.empty()) return;
+  if(profile()==Profile::FUJITSU_AC) {
+    if(commands_.empty())commands_.push_back(std::move(frame));
+    else {
+      auto merged=fujitsu::merge(commands_.back(),frame);
+      if(!merged.empty())commands_.back()=std::move(merged);
+    }
+    return;
+  }
   if(wire_x50_) {
     if(frame[1]==0xca&&(frame[6]&0x10))
       for(auto &cmd:commands_)if(cmd[1]==0xcb)x50_merge(cmd,x50_fan_swing(frame[6]&7,-1,-1,0));
@@ -481,6 +857,12 @@ void ApplianceAuto::request_fan(int speed) {
   if (profile()==Profile::TAI_DEHUM) {
     if(speed==0) enqueue_(tai_request(4,0x80,0));
     else { enqueue_(tai_request(4,0x8e,speed)); enqueue_(tai_request(4,0x80,1)); }
+  } else if(profile()==Profile::FUJITSU_AC) {
+    fujitsu_control_(1,-1,NAN,speed);
+  } else if(is_gree_midea(profile())) {
+    ac_bus_.pending.merge({1,-1,NAN,speed});
+  } else if(profile()==Profile::MHI_AC) {
+    mhi::submit({1,-1,NAN,speed});
   } else if (profile()==Profile::X50_AC) {
     request_climate(-1,NAN,speed);request_power(true);
   } else if (profile()==Profile::CN105_AC) {
@@ -541,13 +923,23 @@ void ApplianceAuto::matter_vertical_swing(uint64_t value) {
   request_vertical_swing(value == 2);
 }
 void ApplianceAuto::request_service(uint8_t service, uint16_t value) {
+  if(is_gree_midea(profile())) {
+    if((service==14 || service==16) && value<=1)request_swing(service==16,value!=0);
+    return;
+  }
+  if(profile()==Profile::FUJITSU_AC) {
+    if(!control_allowed_())return;
+    auto f=fujitsu::feature_command(state_,capabilities_,service,value);
+    if(!f.empty()){generation_.fetch_add(1);enqueue_(std::move(f));}
+    return;
+  }
   if (profile()!=Profile::TAI_AC && profile()!=Profile::TAI_DEHUM) return;
   if (!control_allowed_() || service >= 0x80 || value > 0xFFFE) return;
   if(service==beeper_service(profile())&&
      (!beeper_writable(profile(),state_,capabilities_)||value>1))return;
-  // This bridge's dehumidifier state decoder and Fan endpoint have four
-  // fixed levels. Do not let the extra HA number request an invalid level.
-  if (profile()==Profile::TAI_DEHUM && service==14 && (value < 1 || value > 4)) return;
+  // Raw DH speed is Auto (0) or one of four fixed levels. Unlike Fan
+  // percentage zero, an explicit service write must never turn power off.
+  if (profile()==Profile::TAI_DEHUM && service==14 && value > 4) return;
   if (capabilities_.known && (!capabilities_.present[service] || !capabilities_.writable[service])) return;
   generation_.fetch_add(1);
   enqueue_(tai_request(profile()==Profile::TAI_DEHUM ? 4 : 1,
@@ -559,10 +951,21 @@ void ApplianceAuto::request_power(bool on) {
     pending_mode_=-1; target_dirty_=false;
     pending_fan_.store(-1); pending_swing_.store(-1);
   }
+  if(is_gree_midea(profile())) {
+    generation_.fetch_add(1); ac_bus_.pending.merge({int(on)}); return;
+  }
   if (profile() == Profile::TAI_AC || profile() == Profile::TAI_DEHUM) {
     if (!on) commands_.clear();
     request_service(0, on ? 1 : 0);
     return;
+  }
+  if(profile()==Profile::FUJITSU_AC) {
+    generation_.fetch_add(1);
+    if(!on)commands_.clear();
+    fujitsu_control_(int(on),-1,NAN,-1);return;
+  }
+  if(profile()==Profile::MHI_AC) {
+    generation_.fetch_add(1); mhi::submit({int(on)}); return;
   }
   if(profile()==Profile::X50_AC) {
     generation_.fetch_add(1);if(!on)commands_.clear();
@@ -585,6 +988,21 @@ void ApplianceAuto::request_power(bool on) {
   enqueue_(s21_request('D','1',std::vector<uint8_t>(p.begin(),p.end())));
 }
 void ApplianceAuto::request_swing(bool horizontal, bool enabled) {
+  if(is_gree_midea(profile())) {
+    if(!control_allowed_() || !state_.value_valid[horizontal?16:14])return;
+    generation_.fetch_add(1);
+    ac_bus_.pending.merge({-1,-1,NAN,-1,horizontal?-1:int(enabled),horizontal?int(enabled):-1});
+    return;
+  }
+  if(profile()==Profile::FUJITSU_AC) {
+    request_service(horizontal?16:14,uint16_t(enabled));return;
+  }
+  if(profile()==Profile::MHI_AC && control_allowed_()) {
+    if(horizontal && !long_mhi()) return;
+    generation_.fetch_add(1);
+    mhi::submit({-1,-1,NAN,-1,horizontal?-1:int(enabled),horizontal?int(enabled):-1});
+    return;
+  }
   if(profile()==Profile::X50_AC && control_allowed_()) {
     if(horizontal||!state_.value_valid[14])return;
     generation_.fetch_add(1);
@@ -606,12 +1024,82 @@ void ApplianceAuto::request_swing(bool horizontal, bool enabled) {
   if (level_available)
     request_service(level, enabled ? 0 : (horizontal ? last_horizontal_level_ : last_vertical_level_));
 }
+bool ApplianceAuto::mqtt_control(const std::string &command, int service, int value) {
+  // Main-loop only. Validate every element of a compound write before
+  // handing it to the same native path used by the local control page.
+  if(!online() || rebooting_ || migration_required_ ||
+     (command!="service" && service!=-1) || command=="target_x10" ||
+     !validate_portal_control_(command,service,value))return false;
+  const bool off=(command=="power" || command=="mode") && value==0;
+  if(profile()==Profile::TAI_AC || profile()==Profile::TAI_DEHUM) {
+    const bool dh=profile()==Profile::TAI_DEHUM;
+    const auto writable=[&](int id) {
+      return service_writable(state_,capabilities_,uint8_t(id));
+    };
+    size_t needed=0;
+    const auto require=[&](int id) {
+      if(!writable(id))return false;
+      // enqueue_ replaces a matching service in place.
+      for(const auto &frame:commands_)
+        if(frame.size()==6 && frame[1]==(dh?4:1) && frame[2]==(0x80|id))return true;
+      ++needed;
+      return true;
+    };
+    if(command=="power" || off) {
+      if(!require(0))return false;
+    } else if(command=="mode") {
+      if(!require(1) || !require(0))return false;
+    } else if(command=="target") {
+      if(!require(3))return false;
+    } else if(command=="fan") {
+      if(dh ? (!require(14) || !require(0)) : !require(2))return false;
+    } else if(command=="vertical" || command=="horizontal") {
+      const int flag=command=="vertical"?14:16;
+      if(!writable(flag) && !writable(flag+1))return false;
+      if(writable(flag))require(flag);
+      if(writable(flag+1))require(flag+1);
+    } else if(command=="service") {
+      if(!require(service))return false;
+    } else return false;
+    // OFF replaces the entire queue. Never accept a partial mode/fan pair.
+    if(!off && commands_.size()+needed>8)return false;
+  } else if(!off && commands_.size()>=8)return false;
+  if(command=="target" && profile()==Profile::S21_AC) {
+    // S21 D1 in DRY carries the 0x80 sentinel instead of a setpoint.
+    uint8_t mode=state_.s21_raw[1];
+    const auto pending=[&](const std::vector<uint8_t> &f) {
+      if(f.size()==9 && f[1]=='D' && f[2]=='1')mode=f[4];
+    };
+    if(waiting_ && purpose_==Purpose::WRITE)pending(request_);
+    if(!commands_.empty())pending(commands_.back());
+    if(mode=='2')return false;
+  }
+  return portal_control(command,service,value);
+}
 bool ApplianceAuto::portal_control(const std::string &command, int service, int value) {
   if (!control_allowed_() || !validate_portal_control_(command, service, value)) return false;
+  if(command=="fan" && is_gree_midea(profile())) {
+    const int fixed=ac_bus_.fixed_fan(profile(),state_.ac_mode);
+    if(fixed>=0 && value!=fixed)return false;
+  }
+  if(profile()==Profile::FUJITSU_AC) {
+    if(command=="service"||command=="vertical"||command=="horizontal"){
+      const int id=command=="service"?service:command=="vertical"?14:16;
+      if(!fujitsu::available(state_,capabilities_,id))return false;
+    }
+    if(command=="mode"&&value==0){request_power(false);return true;}
+    if(command=="fan"||command=="mode"||command=="target"||command=="target_x10") {
+      const float target=command=="target_x10"?value/10.f:command=="target"?float(value):NAN;
+      const bool ok=fujitsu_control_(command=="mode"?1:-1,command=="mode"?value:-1,target,command=="fan"?value:-1);
+      if(ok)generation_.fetch_add(1);
+      return ok;
+    }
+  }
   if(command=="service"&&service==beeper_service(profile())&&
      !beeper_writable(profile(),state_,capabilities_))return false;
   // Mutable capability state is checked here on the main loop, never by HTTP.
-  if ((profile()==Profile::CN105_AC || profile()==Profile::X50_AC) &&
+  if(profile()==Profile::MHI_AC && command=="horizontal" && !long_mhi()) return false;
+  if ((is_gree_midea(profile()) || profile()==Profile::CN105_AC || profile()==Profile::X50_AC) &&
       (command=="vertical" || command=="horizontal") &&
       !state_.value_valid[command=="horizontal" ? 16 : 14]) return false;
   if (capabilities_.known) {
@@ -657,11 +1145,17 @@ bool ApplianceAuto::validate_portal_control_(const std::string &command, int ser
   const bool dh = profile() == Profile::TAI_DEHUM;
   if (!ac && !dh) return false;
   if (command == "power") return value == 0 || value == 1;
+  if(profile()==Profile::FUJITSU_AC){
+    if(command=="target_x10")return value>=160&&value<=300&&value%5==0;
+    if(command=="fan")return value>=0&&value<=4;
+    if(command=="vertical"||command=="horizontal")return value==0||value==1;
+    if(command=="service")return (service==26||service==27)&&(value==0||value==1);
+  }
   if (command == "mode") return ac && valid_mode(value);
   if (command == "target") return ac && value >= 16 && value <= 30;
   if (command == "fan") return value >= (ac ? 0 : 1) && value <= (ac ? 3 : 4);
   if (command == "vertical" || command == "horizontal")
-    return (profile() == Profile::TAI_AC || profile()==Profile::CN105_AC || (profile()==Profile::X50_AC && command=="vertical")) && (value == 0 || value == 1);
+    return (is_gree_midea(profile()) || profile() == Profile::TAI_AC || profile()==Profile::MHI_AC || profile()==Profile::CN105_AC || (profile()==Profile::X50_AC && command=="vertical")) && (value == 0 || value == 1);
   if (command != "service" || value < 0) return false;
   if (profile() == Profile::TAI_AC) {
     switch (service) {
@@ -676,7 +1170,7 @@ bool ApplianceAuto::validate_portal_control_(const std::string &command, int ser
       case 1: return value <= 9;
       case 3: return value >= 40 && value <= 70;
       case 4: return value <= 15;
-      case 14: return value >= 1 && value <= 4;
+      case 14: return value <= 4;
       case 8: case 19: case 20: case 22: case 24: case 41: return value <= 1;
       default: return false;
     }
@@ -684,13 +1178,24 @@ bool ApplianceAuto::validate_portal_control_(const std::string &command, int ser
   return false;
 }
 void ApplianceAuto::request_climate(int mode,float target,int fan) {
-  if(!is_ac(profile()) || !control_allowed_() || (mode!=-1 && !valid_mode(mode)) || fan < -1 || fan>3) return;
+  if(!is_ac(profile()) || !control_allowed_() || (mode!=-1 && !valid_mode(mode)) ||
+     fan < -1 || fan>(profile()==Profile::FUJITSU_AC?4:3)) return;
   if(std::isfinite(target) && !temperature_valid(target)) return;
   if (mode==0) {
     pending_mode_=-1; target_dirty_=false;
     pending_fan_.store(-1); pending_swing_.store(-1);
   }
   generation_.fetch_add(1);
+  if(is_gree_midea(profile())) {
+    ac_bus_.pending.merge({mode<0?-1:int(mode>0),mode,target,fan}); return;
+  }
+  if(profile()==Profile::FUJITSU_AC) {
+    if(mode==0)commands_.clear();
+    fujitsu_control_(mode<0?-1:int(mode!=0),mode,target,fan);return;
+  }
+  if(profile()==Profile::MHI_AC) {
+    mhi::submit({mode<0?-1:int(mode>0),mode,target,fan}); return;
+  }
   if(profile()==Profile::X50_AC) {
     if(mode==0)commands_.clear();
     if(mode!=-1||std::isfinite(target))
@@ -727,6 +1232,104 @@ void ApplianceAuto::request_climate(int mode,float target,int fan) {
     }
     enqueue_(s21_request('D','1',std::vector<uint8_t>(p.begin(),p.end())));
   }
+}
+bool ApplianceAuto::read_bridge_state(State &out) const {
+  if (!online()) return false;
+  out = state_;
+  if ((wire_s21_ || wire_cn105_ || wire_x50_) && uint32_t(millis() - temperature_ms_) >= 20000)
+    out.temperature = NAN;
+  return true;
+}
+bool ApplianceAuto::request_external_control(int power, int mode, float target, int fan) {
+  if (!control_allowed_() || power < -1 || power > 1) return false;
+  if ((profile() == Profile::TAI_AC || profile() == Profile::TAI_DEHUM) && capabilities_.known) {
+    auto writable = [this](uint8_t id) { return capabilities_.present[id] && capabilities_.writable[id]; };
+    if (power >= 0 && !writable(0)) return false;
+    if (power != 0 && profile() == Profile::TAI_AC &&
+        ((mode > 0 && !writable(1)) || (std::isfinite(target) && !writable(3)) || (fan >= 0 && !writable(2)))) return false;
+  }
+  if (power == 0) { request_power(false); return true; }
+  if (profile() == Profile::TAI_DEHUM) {
+    if (mode != -1 || !std::isnan(target) || fan < -1 || fan > 4) return false;
+    if (fan < 0) {
+      if (power == 1) request_power(true);
+      return true;
+    }
+    // A masked 12G fan command is independent of power. request_fan(0)
+    // means Off for the native fan, so write 0x0E directly, including Auto.
+    // 0x08 controls the louver independently and must remain untouched.
+    if (!service_writable(state_,capabilities_,14)) {
+      if(power==1)request_power(true);
+      return power==1;
+    }
+    // Size the whole operation before enqueueing any part. A newer fan
+    // selection supersedes unsent auto/level settings, never an unrelated write.
+    const auto fan_cmd=[](const auto &cmd){
+      return cmd.size()==6 && cmd[1]==4 && cmd[2]==0x8e;
+    };
+    size_t occupied=0;
+    bool power_queued=false;
+    for(const auto &cmd:commands_) {
+      if(fan_cmd(cmd))continue;
+      if(cmd.size()==6 && cmd[1]==4 && cmd[2]==0x80)power_queued=true;
+      ++occupied;
+    }
+    if(occupied+size_t(power==1 && !power_queued)+1>8)return false;
+    commands_.erase(std::remove_if(commands_.begin(),commands_.end(),fan_cmd),commands_.end());
+    pending_fan_.store(-1);
+    if(power==1)request_power(true);
+    request_service(14,uint16_t(fan));
+    return true;
+  }
+  if (!is_ac(profile()) || (mode != -1 && (!valid_mode(mode) || mode == 0)) ||
+      (!std::isnan(target) && !temperature_valid(target)) || fan < -1 || fan > 3) return false;
+  if (power == -1 && mode == -1 && std::isnan(target) && fan == -1) return true;
+  const size_t needed = profile() == Profile::TAI_AC ?
+      size_t(mode > 0) + size_t(std::isfinite(target)) + size_t(fan >= 0) + size_t(power == 1) :
+      profile() == Profile::X50_AC ? 2U : 1U;
+  if (commands_.size() + needed > 8) return false;
+  // A later external write supersedes an earlier delayed Matter write only
+  // for the same fields. Unrelated settings retain their existing workflow.
+  if (mode > 0 || (power == 1 && pending_mode_ == 0)) pending_mode_ = -1;
+  if (std::isfinite(target)) target_dirty_ = false;
+  if (fan >= 0) pending_fan_.store(-1);
+  generation_.fetch_add(1);
+  if (is_gree_midea(profile())) {ac_bus_.pending.merge({power,mode,target,fan});return true;}
+  if (profile()==Profile::FUJITSU_AC)return fujitsu_control_(power,mode,target,fan);
+  if (profile() == Profile::TAI_AC) {
+    if (mode > 0) enqueue_(tai_request(1, 0x81, tai_mode(static_cast<Mode>(mode))));
+    if (std::isfinite(target)) enqueue_(tai_request(1, 0x83, std::lround(target)));
+    if (fan >= 0) { const uint8_t map[]{0, 2, 3, 4}; enqueue_(tai_request(1, 0x82, map[fan])); }
+    if (power == 1) enqueue_(tai_request(1, 0x80, 1));
+  } else if(profile()==Profile::MHI_AC) {
+    mhi::submit({power,mode,target,fan});
+  } else if (profile() == Profile::CN105_AC) {
+    auto frame = cn_control(power, mode, target, fan, -1, -1, state_);
+    if (!frame.empty() && std::isfinite(target) && state_.cn_temp_b) {
+      frame[19] = uint8_t(std::lround(target * 2) + 128);
+      frame.back() = 0; frame.back() = cn_sum(frame);
+    }
+    enqueue_(std::move(frame));
+  } else if (profile() == Profile::X50_AC) {
+    if (power >= 0 || mode > 0 || std::isfinite(target))
+      enqueue_(x50_control(power, mode, target, x50_control_mode_()));
+    if (fan >= 0) enqueue_(x50_fan_swing(x50_control_mode_(), fan, -1, state_.x50_vane));
+  } else {
+    auto p = state_.s21_raw;
+    const std::vector<uint8_t> *pending = nullptr;
+    if (waiting_ && purpose_ == Purpose::WRITE) pending = &request_;
+    if (!commands_.empty()) pending = &commands_.back();
+    if (pending && pending->size() == 9 && (*pending)[1] == 'D' && (*pending)[2] == '1')
+      std::copy_n(pending->begin() + 3, 4, p.begin());
+    if (power >= 0) p[0] = power ? '1' : '0';
+    if (mode > 0) p[1] = s21_mode(static_cast<Mode>(mode));
+    if (p[1] == '2') p[2] = 0x80;
+    else if (std::isfinite(target)) p[2] = uint8_t(std::lround(target * 2) + 28);
+    else if (mode > 0 && (p[2] == 0 || p[2] >= 0x80)) p[2] = uint8_t(std::lround(cool_target_ * 2) + 28);
+    if (fan >= 0) { const uint8_t map[]{'A', '3', '5', '7'}; p[3] = map[fan]; }
+    enqueue_(s21_request('D', '1', std::vector<uint8_t>(p.begin(), p.end())));
+  }
+  return true;
 }
 void ApplianceAuto::matter_mode(uint64_t mode) {
   if(!matter_->ready() || !is_ac(profile()) || !control_allowed_() || mode>8 || !valid_mode(mode)) return;
@@ -771,12 +1374,17 @@ void ApplianceAuto::publish_state_(const State &s) {
     ac_fan_->publish_state();
   }
   if(profile()==Profile::TAI_DEHUM) {
-    fan_->state=s.power; if(s.speed) fan_->speed=s.speed; fan_->publish_state();
+    // The fixed-speed Fan interfaces reserve 0 for Off. Keep their last
+    // fixed level on Auto. The raw number and 12G report the actual 0.
+    fan_->state=s.power;
+    if(s.speed) fan_->speed=s.speed;
+    else if(s.power && fan_->speed<1) fan_->speed=1;
+    fan_->publish_state();
   } else {
     climate_->mode=native_mode(s.mode); climate_->target_temperature=s.target; climate_->current_temperature=s.temperature;
-    climate_->fan_mode=s.speed==0 ? CLIMATE_FAN_AUTO :
+    climate_->fan_mode=s.speed==0 ? CLIMATE_FAN_AUTO : profile()==Profile::FUJITSU_AC && s.speed==1 ? CLIMATE_FAN_QUIET :
         s.speed<=(wire_s21_?2:2) ? CLIMATE_FAN_LOW : s.speed<=(wire_s21_?3:3) ? CLIMATE_FAN_MEDIUM : CLIMATE_FAN_HIGH;
-    if (profile() == Profile::TAI_AC || profile()==Profile::CN105_AC || profile()==Profile::X50_AC) {
+    if (is_gree_midea(profile()) || profile()==Profile::FUJITSU_AC || profile() == Profile::TAI_AC || profile()==Profile::MHI_AC || profile()==Profile::CN105_AC || profile()==Profile::X50_AC) {
       const bool vertical=swing_state(s,false)==1, horizontal=swing_state(s,true)==1;
       climate_->swing_mode=vertical ? (horizontal ? CLIMATE_SWING_BOTH : CLIMATE_SWING_VERTICAL) :
                                    (horizontal ? CLIMATE_SWING_HORIZONTAL : CLIMATE_SWING_OFF);
@@ -789,8 +1397,9 @@ void ApplianceAuto::publish_state_(const State &s) {
       last_target_=s.target;
     }
   }
-  if(matter_->ready() && commands_.empty() && pending_mode_<0 && !target_dirty_ && !report_queued_.exchange(true)) {
+  if(matter_->ready() && commands_.empty() && !ac_bus_.busy() && pending_mode_<0 && !target_dirty_ && !report_queued_.exchange(true)) {
     report_state_=s; report_generation_=generation_.load();
+    if(profile()==Profile::TAI_DEHUM && s.power && !s.speed)report_state_.speed=fan_->speed;
     report_heat_=heat_target_; report_cool_=cool_target_;
     chip::DeviceLayer::SystemLayer().ScheduleLambda([this](){
       report_matter_(report_state_,report_generation_,report_heat_,report_cool_);
@@ -799,6 +1408,14 @@ void ApplianceAuto::publish_state_(const State &s) {
   }
 }
 void ApplianceAuto::publish_service_entities_(const State &s) {
+  if(profile()==Profile::FUJITSU_AC || is_gree_midea(profile())) {
+    for(auto *entity:service_switches_) {
+      const auto id=entity->service_id();
+      if(entity->ac_switch() && (fu_supports(id) || (is_gree_midea(profile()) && (id==14 || id==16)))
+          && s.value_valid[id])entity->publish_value(s.values[id]);
+    }
+    return;
+  }
   if (profile()!=Profile::TAI_AC && profile()!=Profile::TAI_DEHUM) return;
   for (auto *entity : service_switches_) {
     const uint8_t service = entity->service_id();
@@ -834,7 +1451,7 @@ void ApplianceAuto::report_matter_(State s,uint32_t generation,float heat,float 
     auto *base=esp_matter::data_model::provider::get_instance().registry().Get({4,FC::Id});
     if(!base) return;
     auto *server=static_cast<chip::app::Clusters::FanControlCluster *>(base);
-    const uint8_t speed=s.power ? s.speed : 0;
+    const uint8_t speed=s.power ? (s.speed ? s.speed : 1) : 0;
     reporting_=true; server->SetSpeedSetting(chip::app::DataModel::MakeNullable(speed));
     server->SetSpeedCurrent(speed); server->SetPercentCurrent(speed*25); reporting_=false;
   } else {
@@ -876,7 +1493,9 @@ void ApplianceAuto::report_matter_(State s,uint32_t generation,float heat,float 
 }
 void ApplianceAuto::loop() {
   if(rebooting_ || migration_required_) return;
-  receive_();
+  const bool spi=mhi_loop_();
+  if(spi && !online_) return;
+  if(!spi) receive_();
   const uint32_t now=millis();
   const int fan=pending_fan_.exchange(-1);
   if(fan==5) matter_fan_mode(5);
@@ -886,13 +1505,20 @@ void ApplianceAuto::loop() {
   if((pending_mode_>=0 || target_dirty_) && int32_t(now-climate_due_)>=0) {
     const int m=pending_mode_>=0 ? pending_mode_ : int(state_.mode);
     float t=NAN;
-    if(target_dirty_) t=std::round(m==1 ? (heat_target_+cool_target_)/2 :
-        (m==4 || (m==0 && last_target_heating_)) ? heat_target_ : cool_target_);
+    if(target_dirty_) {
+      const float step=profile()==Profile::FUJITSU_AC?2.f:1.f;
+      const float requested=m==1 ? (heat_target_+cool_target_)/2 :
+        (m==4 || (m==0 && last_target_heating_)) ? heat_target_ : cool_target_;
+      t=std::round(requested*step)/step;
+    }
     request_climate(pending_mode_,t); pending_mode_=-1; target_dirty_=false;
   }
+  if(spi) return;
   if(waiting_ || int32_t(now-next_ms_)<0) return;
   if(phase_!=Phase::READY) { probe_next_(); return; }
+  if(candidate_==ac_uart::FUJITSU){fujitsu_next_();return;}
   if(!online_ || uint32_t(now-last_status_ms_)>=15000) { begin_probe_(candidate_); return; }
+  if(ac_uart::selected(candidate_)){ac_uart_next_();return;}
   if(send_handshake_beeper_())return;
   if(!commands_.empty()) {
     auto cmd=std::move(commands_.front()); commands_.pop_front(); send_(std::move(cmd),Purpose::WRITE);
@@ -903,8 +1529,11 @@ static std::string quote(const std::string &s) {
 }
 void ApplianceAuto::snapshot_(const char *status) {
   control_ready_.store(control_allowed_());
-  const auto &p=configured() ? stored_ : detected_;
-  const char *protocol=p.type==Profile::X50_AC ? "Daikin X50A" : p.type==Profile::CN105_AC ? "Mitsubishi CN105" : p.type==Profile::S21_AC ? "Daikin S21" : p.type==Profile::UNKNOWN ? "Unknown" : "TaiSEIA";
+  // Candidate names are not observations. Only expose a confirmed profile.
+  const StoredProfile unknown{};
+  const auto &p=configured() ? stored_ : (std::strcmp(status,"identified_restarting")==0 ? detected_ : unknown);
+  const char *protocol=p.type==Profile::GREE_AC ? "Gree" : p.type==Profile::MIDEA_AC ? "Midea" :
+      p.type==Profile::FUJITSU_AC ? "Fujitsu TFSXW1" : p.type==Profile::MHI_AC ? "MHI CNS SPI" : p.type==Profile::X50_AC ? "Daikin X50A" : p.type==Profile::CN105_AC ? "Mitsubishi CN105" : p.type==Profile::S21_AC ? "Daikin S21" : p.type==Profile::UNKNOWN ? "Unknown" : "TaiSEIA";
   const char *kind=p.type==Profile::TAI_DEHUM ? "dehumidifier" : is_ac(p.type) ? "air_conditioner" : "unknown";
   std::string temperature="null";
   if(online() && is_ac(profile()) && std::isfinite(state_.temperature) &&
@@ -928,6 +1557,13 @@ void ApplianceAuto::snapshot_(const char *status) {
     supported+="]"; writable+="]";
   }
   std::string s="{\"status\":"+quote(status)+",\"type\":"+quote(kind)+",\"protocol\":"+quote(protocol)+
+      ",\"mhi_frame_bytes\":"+std::to_string(mhi_bytes_)+
+      ",\"ac_mode\":"+std::to_string(int(state_.ac_mode))+
+      ",\"fixed_fan\":"+std::to_string(ac_bus_.fixed_fan(profile(),state_.ac_mode))+
+      ",\"fujitsu_read_only\":false"+
+      ",\"fujitsu_mode\":"+std::to_string(int(state_.fu_mode))+
+      ",\"fujitsu_locked\":"+(fujitsu::locked(state_)?"true":"false")+
+      ",\"outdoor_temperature\":"+(online()&&profile()==Profile::FUJITSU_AC&&std::isfinite(state_.fu_outdoor)?std::to_string(state_.fu_outdoor):"null")+
       ",\"brand\":"+quote(p.brand)+",\"model\":"+quote(p.model)+",\"online\":"+(online()?"true":"false")+
       ",\"locked\":"+(configured()?"true":"false")+",\"inverted\":"+(p.inverted?"true":"false")+
       ",\"return_air_temperature\":"+temperature+
@@ -938,9 +1574,9 @@ void ApplianceAuto::snapshot_(const char *status) {
       ",\"beeper_available\":"+(beeper_writable(profile(),state_,capabilities_)?"true":"false")+
       ",\"vertical_swing\":"+nullable_bool(vertical)+
       ",\"horizontal_swing\":"+nullable_bool(horizontal)+
-      ",\"vertical_swing_available\":"+((profile()==Profile::TAI_AC || profile()==Profile::CN105_AC || profile()==Profile::X50_AC) &&
-        (service_writable(state_,capabilities_,14)||service_writable(state_,capabilities_,15)) ? "true" : "false")+
-      ",\"horizontal_swing_available\":"+((profile()==Profile::TAI_AC || profile()==Profile::CN105_AC) &&
+      ",\"vertical_swing_available\":"+(profile()==Profile::FUJITSU_AC ? (fujitsu::available(state_,capabilities_,14)?"true":"false") : (is_gree_midea(profile()) || profile()==Profile::TAI_AC || profile()==Profile::MHI_AC || profile()==Profile::CN105_AC || profile()==Profile::X50_AC) &&
+        (profile()==Profile::MHI_AC||service_writable(state_,capabilities_,14)||service_writable(state_,capabilities_,15)) ? "true" : "false")+
+      ",\"horizontal_swing_available\":"+(profile()==Profile::FUJITSU_AC ? (fujitsu::available(state_,capabilities_,16)?"true":"false") : (is_gree_midea(profile()) || profile()==Profile::TAI_AC || profile()==Profile::MHI_AC || profile()==Profile::CN105_AC) &&
         (service_writable(state_,capabilities_,16)||service_writable(state_,capabilities_,17)) ? "true" : "false")+
       ",\"supported_services\":"+supported+",\"writable_services\":"+writable+
       // Keep the portal telemetry aligned with the upstream TaiSEIA service
@@ -961,7 +1597,7 @@ void ApplianceAuto::snapshot_(const char *status) {
 }
 std::string ApplianceAuto::status_json() { LockGuard lock(snapshot_mutex_); return snapshot_json_; }
 void ApplianceAuto::dump_config() {
-  ESP_LOGCONFIG(TAG,"Universal 0.6.23: TaiSEIA SA 1/4 + Daikin S21/X50A + Mitsubishi CN105; profile=%u",unsigned(profile()));
+  ESP_LOGCONFIG(TAG,"Universal 0.7.12 D17 (Mijia TX6/RX7): TaiSEIA SA 1/4 + Daikin S21/X50A + Mitsubishi CN105 + MHI CNS SPI + Fujitsu TFSXW1 + Gree + Midea + Mijia bridge; profile=%u",unsigned(profile()));
   ESP_LOGCONFIG(TAG,"Auto-detection uses read queries only. Four-speed dehumidifier profile.");
 }
 } // namespace

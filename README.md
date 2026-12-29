@@ -1,85 +1,143 @@
-# Alpha Universal C6
+# Alpha 空調／除濕機控制器 D17　v0.7.12
 
-ESP32-C6 SuperMini 4MB 空調／除濕機控制器，提供 ESPHome 原生 API、網頁控制，以及透過 BLE 配對加入 Thread 的 Matter 功能。
+**2026-12-29**　[完整原始碼與韌體 ZIP](releases/v0.7.12/Alefa-D17-v0.7.12.zip?raw=true) · [D17 接線與安裝指南 PDF](releases/v0.7.12/Alpha-D17-Wiring-R4-zh-TW.pdf) · [下載檔 SHA-256](releases/v0.7.12/DOWNLOAD-SHA256.txt)
 
-目前發布版本：**v0.6.24**，發布日期：**2026-11-03**。
+**本次修正**　家電握手成功並持續通訊時，綠燈就會亮。紅燈僅在連上家中 Wi-Fi 時亮。設定熱點開啟不會遮住綠燈，也不會點亮紅燈。
 
-## 下載與燒錄
+適用 **ESP32-C6 SuperMini 4 MB**。本版以 ESP32-C3 已驗證的富士通流程進行雙向讀寫，可搭配 TaiSEIA Lab v1.5.6 測試。連上家中 Wi-Fi 時關閉設定熱點，設定熱點不影響家電綠燈與 Wi-Fi 紅燈。選配 MQTT 在新板預設關閉。控制頁、Home Assistant 的 ESPHome 整合、Matter over Wi-Fi 和 MQTT 共用家中 2.4 GHz Wi-Fi。米家使用選配 MHCB12G 模組。未安裝米家模組時，其餘功能仍可獨立使用。
 
-- [完整原始碼＋BIN ZIP](releases/v0.6.24/Alpha-Universal-C6-v0.6.24-Matter.zip?raw=true)
-- [直接燒錄的 Factory BIN](releases/v0.6.24/alefa-universal.factory.bin?raw=true)
-- [下載檔 SHA256](releases/v0.6.24/DOWNLOAD-SHA256.txt)
-- [版本說明](docs/CHANGELOG-v0.6.24.txt)與[軟體驗證報告](docs/SOFTWARE-AUDIT-v0.6.24.txt)
+**原機升級後想設定 MQTT**，請在正常開機後快速短按 BOOT 5 下，停約 1 秒，在原本的控制頁展開「MQTT 設定」。手機可以留在家中 Wi-Fi。詳細設定與指令見 [MQTT 操作指南](MQTT.md)，驗收項目見 [測試清單](TESTS.md)。
 
-從舊版升級請使用 **Factory BIN，位址 0x0**，一併更新分割表，不能只寫 app.bin。**不要勾選 Erase Device／Erase All／整片擦除 Flash**，以保留現有配對資料。
+## 選擇燒錄檔
 
-按住 BOOT 再插入 USB，進入下載模式後放開 BOOT；燒錄完成後正常重新啟動。此 4MB 版本採單一應用程式分割區，**更新使用 USB**，未提供 OTA 更新服務。
+**先將家電斷電並拔除整條家電線束，再單獨使用 C6 的 USB-C 資料線燒錄。接回家電前要先拔掉 USB。** 此版使用 USB 更新，沒有 OTA。
 
-## 接腳與設定
+| 使用情境 | 選一個檔案 | 寫入位址 |
+| --- | --- | --- |
+| 同分區的 D17 v0.7.11、v0.7.10、v0.7.9、v0.7.8、v0.7.7、v0.7.6、v0.7.5、v0.7.4、v0.7.3、v0.7.2、v0.7.1、v0.7.0 或 v0.6.31，工具可指定位址 | [alefa-universal.app.bin](releases/v0.7.12/alefa-universal.app.bin?raw=true) | `0x10000` |
+| 新板或使用只接受完整映像的工具，例如 ESPHome Web | [alefa-universal.factory.bin](releases/v0.7.12/alefa-universal.factory.bin?raw=true) | `0x0` |
 
-| 項目 | v0.6.24 設定 |
+- **舊板請勿整片清除 Flash。** 遇到會強制清除的工具，請改用能指定寫入位址並保留其他分區的工具。請勿把 `app.bin` 寫到 `0x0`。完整映像已含開機載入程式和分區表。
+- 每板的 Matter 配對身分位於獨立分區 `0x380000`，使用者資料從 `0x390000` 開始。共用映像不含這兩段資料。相同分區的原機更新無須重設 Wi-Fi、重新辨識家電或重設 Matter。
+- 若工具無法連線，可先拔掉 USB，按住 BOOT 再插入 USB，接好後放開 BOOT。正常啟動後才使用下方的按鍵操作。
+
+**從舊版 Thread 韌體升級**　v0.7.12 使用 Matter over Wi-Fi。先核對 [D17 接腳](wiring/README.md)與[分區表](Climate-C6-Pairing-partitions.csv)。若分區不同，請勿單刷 App BIN。升級後請在家中 Wi-Fi 確認 Matter 連線，必要時從控制頁重新配對。
+
+## 板載 RGB
+
+**綠燈只看家電通訊，紅燈只看家中 Wi-Fi。** 開啟熱點或手機接入熱點均不觸發紅燈，家電連線不受熱點影響。開發板獨立的電源指示燈不受此設定影響。
+
+| 燈色 | 條件 |
 | --- | --- |
-| UART TX | **GPIO20**，連家電 RX |
-| UART RX | **GPIO19**，連家電 TX |
-| 設定 AP 密碼 | **12345678** |
-| 設定／控制頁 | `http://192.168.4.1/`（AP），網頁免登入 |
-| 區網網址 | `http://alefa-climate-xxxxxx.local/`，或模組 Wi-Fi IP |
-| ESPHome 原生 API | 6053，不需 API 加密金鑰；Wi-Fi 連線時可由 HA 自動發現 |
-| Matter | BLE 配對加入 Thread；每台設備獨立產生配對碼與 QR Code |
+| 紅 | 已連上家中 Wi-Fi |
+| 綠 | 已辨識相符家電且仍收到有效回報。失去通訊後會等到逾時才熄滅 |
+| 藍 | 已完成至少一個 Matter 配對且家中 Wi-Fi 已連線 |
+| 熄滅 | 以上條件都未成立 |
 
-**GPIO20／19 已與舊版互換。** 目前接線請以[接線說明](wiring/README.md)為準；歷史圖片不適用新版 UART 接腳。不同家電接口的腳序、供電、訊號電壓不同，需使用相符接線及電平轉換，軟體辨識不會改變這些電氣條件。
+多項同時成立時，顏色輪流漸變呼吸。藍燈只表示已儲存配對和 Wi-Fi 連線狀態。MQTT 的實際連線狀態請看控制頁。
 
-尚未完成家電通訊握手時，仍可連設定 AP。Matter 配對期間與 Thread 配對完成後，**Wi-Fi／AP、網頁與 ESPHome API 會停用**；這是此版既定運作方式。需要重新設定時，長按 BOOT **10 秒後放開**，清除家電識別、Wi-Fi 與 Matter 配對關係，再重新設定；本片板子的固定配對碼保留。
+## BOOT 按鍵
 
-## v0.6.24 固定配對碼
-
-每片板子各自產生並固定保存 Matter 配對資料；共用 BIN 沒有內建每片板子的碼。重開機、保留資料的正常更新，以及長按 BOOT 10 秒後放開的恢復原廠，都沿用原碼。舊板升級會先搬移有效的舊碼，且在第一次家電握手前就完成保存。
-
-獨立 `alefa_factory` 資料區位於 `0x380000`，原 NVS 的位置與大小不變。資料損壞、儲存失敗或跨板複製時停止配對，不悄悄換碼。共用 Factory BIN 的寫入範圍不涵蓋配對資料區。
-
-**整片擦除 Flash 仍會清掉固定碼。** 如需整片擦除後保留，先依[備份說明](docs/PAIRING-BACKUP.txt)備份，再還原到同一片板子。不要將個別板子的備份上傳 GitHub。若量產要求同批 PIN 絕不重複，需在產線登錄並檢查；獨立隨機生成不等於全球數值絕不重複。
-
-## 裝置與功能
-
-| 協議 | 支援範圍與限制 |
+| 正常開機後的操作 | 效果 |
 | --- | --- |
-| TaiSEIA 空調／除濕機 | 依 tsunglung/taixia 的服務定義實作；依設備回報開放選用功能。 |
-| 大金 S21 | 電源、模式、目標溫度、風速；不含 S21 擺風或進階服務。 |
-| 三菱電機 CN105 | 標準 2400 8E1 profile；基本控制及回報的擺風。仍為試用支援，非三菱重工／Lossnay。 |
-| 大金 X50A | 9600 8E1，基本控制及垂直擺風資料；仍為試用支援，擺風欄位的上游解讀有差異，尚待實機核對。 |
+| 快速短按 **5 下**，停約 1 秒 | 開啟設定熱點，同時開放從家中區網或熱點修改 Wi-Fi 與 MQTT |
+| 快速短按 **10 下** | 清除已記住的家電辨識資料並重新啟動，重新掃描家電。保留 Wi-Fi、MQTT 與 Matter 配對 |
+| **長按至少 10 秒再放開** | 只要求選配米家模組重新配對 |
 
-控制器自動探測協議與設備類型，完成匹配握手後才開放控制。它實作上游協議的指定子集，並非包含上游驅動所有功能，也不保證所有品牌／機型皆可使用。[上游來源、固定修訂與授權](universal_c6_components/appliance_auto/SOURCES.txt)列有詳細範圍。
+短按每次約 0.05～0.65 秒，連按時兩次放開之間不要超過 1 秒。要重新辨識時連續按完 10 下，第 5 下後不要停頓。**Matter 配對及重設均在家中區網的網頁操作。**
 
-- 空調：冷氣、暖氣、送風、自動、除濕；目標溫度 16–30°C。風速及擺風依協議與機型能力提供。
-- 除濕機：Matter 使用 Fan 類型，顯示除濕機，提供電源與風速；進階模式、濕度、計時、滿水狀態等由 ESPHome／網頁提供，依設備回報為準。
-- 網頁依識別結果顯示空調或除濕機控制，包含本機 IP；支援時顯示累計能耗 kWh、除濕機滿水狀態。不顯示即時功耗，不含 SHT40。
-- RGB：綠色表示有效且最新的家電通訊狀態；紅色表示未完成 Matter 配對時的 Wi-Fi／AP；藍色表示已加入 Matter。重疊狀態以顏色漸變呼吸呈現。
-- OpenThread 使用 FTD，具備成為 Router／mesh 中繼的條件；實際角色由 Thread 網路決定。
+## 第一次連線與日後改網路
 
-## 蜂鳴器
+1. 未儲存 Wi-Fi 時，開機立即開啟設定熱點 `alefa-climate-xxxxxx`，密碼 `12345678`。連上後若未自動出現設定頁，請開啟 <http://192.168.4.1/>。
+2. 先記下控制頁上的 `.local` 網址，選擇家中的 2.4 GHz Wi-Fi，輸入密碼並儲存。手機連回家中網路後，以該網址或路由器分配的 IP 開啟控制頁。
+3. 已儲存 Wi-Fi 時，開機後 60 秒仍未連上才會自動開啟熱點。開啟熱點期間，控制器仍會嘗試連接家中 Wi-Fi。首次連上或重新連上家中 Wi-Fi 後會立即關閉熱點，即使手機仍連著熱點。若已連上家中 Wi-Fi，短按 BOOT 5 下可暫時開啟熱點來修改設定。正常連上後才發生的斷線會嘗試重連，需要熱點時請短按 BOOT 5 下。
+4. **連續 15 分鐘沒有裝置連上熱點**，熱點會關閉並鎖定 Wi-Fi 與 MQTT 設定。手機只透過家中網路瀏覽不會延長這段時間。若有裝置連上熱點，從最後一台離開後重新計時。熱點關閉後可短按 BOOT 5 下再開，或重新開機讓控制器依連線情況判斷。
+5. 熱點關閉不影響家中 Wi-Fi 上的家電控制、ESPHome、MQTT 與 Matter。Home Assistant 可透過 ESPHome 整合自動發現，手動加入時填 `alefa-climate-xxxxxx.local` 或本機 IP，連接埠 `6053`。
 
-具備可寫蜂鳴器功能的 TaiSEIA 設備，在**家電匹配握手完成後滿 3 秒**自動送出一次開啟命令；不是 Wi-Fi／Matter 配對事件。一般狀態輪詢不重複發送。UART 忙碌或能力尚待確認時，會延後至可安全發送時執行；重新握手會開始新的一次排程。
+若家中路由器也使用 192.168.4.0/24 網段，熱點與區網同時開啟時可能發生位址衝突。請優先在熱點上完成設定。
 
-TaiSEIA 空調服務 30、除濕機服務 24：開啟 raw=0，關閉 raw=1。自動動作完成後，使用者可由 HA ESPHome 實體或控制頁手動開關。開啟提示音功能是否立即發聲，仍由家電決定。既有 HA 服務實體按設備類型提供，不支援或尚未確認的服務可能維持未知，控制器會拒絕未確認的寫入。
+## Matter over Wi-Fi
 
-S21、X50A、CN105 目前未找到可可靠實作的獨立蜂鳴器開關命令，因此不發送該命令，也不新增其蜂鳴器實體。[完整查核紀錄](docs/beeper-protocol-research-2026-11-03.txt)說明來源與限制。CN105 夜間模式不能當作獨立蜂鳴器開關。
+- 先讓控制器完成家電辨識，並連上家中 Wi-Fi。手機、控制器與 Matter 平台需能在區網互通，允許 IPv6 與 mDNS 多播。請用家中區網的 `.local` 網址或 IP 開啟「Matter 配對」。手動開啟熱點期間也能在家中區網操作，透過 `192.168.4.1` 的熱點頁面則無法配對或重設。
+- 使用支援區網配對的平台掃描 QR Code，或在同一支手機複製手動配對碼。配對視窗逾時可按「重新開啟配對」。成功後頁面會隱藏配對碼。要加入第二個平台，請優先使用原平台的分享功能。
+- **確定要解除所有 Matter 平台時**，建議先從原平台移除舊配件。展開「重設 Matter 配對」，按「解除所有 Matter 配對」，輸入大寫 `RESET` 確認。這會解除所有平台的連結，相關自動化可能需要重設。原有 Wi-Fi、MQTT、家電辨識與每板固定配對碼會保留。
+- 從舊版 Thread 升級時，請先確認家中 Wi-Fi、IPv6 與原平台連線。需要重新配對時請使用本版頁面的 QR Code。此版不提供 Thread 中繼或藍牙配網。熱點密碼與 Matter 配對碼分開，請妥善保存每板的配對碼。
 
-## 開發與驗證
+## 家電辨識與換機
 
-此倉庫根目錄的 YAML、分割表與 `universal_c6_components/` 對應 ZIP 中實際編譯來源。使用 **ESPHome 2026.10.1／ESP-IDF 5.5.6**：
+同一個 BIN 支援以下協議。**請依實際模組接口選用相符的線束。** 軟體無法辨識電壓、隔離及接線方向。D17 降壓只供電，訊號電平匹配與必要隔離需在線束端處理，勿將 5 V 訊號直接接到 C6 GPIO。外形類似 USB 的家電接口也不可接電腦。
+
+| 控制器端 | 引腳及適用協議 |
+| --- | --- |
+| 家電 UART | TX GPIO20 → 家電 RX，RX GPIO19 ← 家電 TX，AUX 留空。TaiSEIA 空調與除濕機、大金 S21／X50A、三菱電機 CN105、格力 Gree、美的 Midea、富士通 TFSXW1 相容介面 |
+| 三菱重工 MHI CNS SPI | MISO GPIO20、MOSI GPIO19、SCK GPIO18，控制器為從機 |
+| 米家 12G 選配模組 | 獨立 UART，C6 TX GPIO6、RX GPIO7 |
+
+新板先監聽 MHI，再掃描 UART。初次辨識請預留一到兩分鐘。首次確認後會自動重開一次建立對應實體，收到相符的有效狀態才開放控制。只插 USB 且從未接過家電時可先設定 Wi-Fi 與 MQTT。
+
+已記住的家電會優先驗證，遇到不相符的設備不會自行覆寫。換機後若需要重新辨識，請短按 BOOT 10 下。若空調換成除濕機等情況導致原平台仍顯示舊功能，再從家中網路的網頁重設 Matter 並重新配對。
+
+- 日立、國際牌或大金使用 TaiSEIA 時依設備回報辨識。品牌與插頭外觀無法保證協議相容。同協議且未回報可區分型號的家電可能無法區分。
+- 格力短封包除濕固定低風速，美的自動模式固定自動風速。部分機型會限制溫度或擺風方向。參考 [格力與美的 UART 筆記](pairing-qa/Gree-Midea-UART.md)。
+- 富士通以 UTY-TFSXW1 相容介面為範圍，握手、讀取、寫入及斷線重連均採 TX／RX 雙向反相。暖氣 16～30 °C，冷氣、除濕和自動 18～30 °C，送風不寫入目標溫度。其他富士通接口需另行確認。來源與授權見 [元件說明](universal_c6_components/appliance_auto/SOURCES.txt)。
+
+## 米家溫度欄顯示濕度
+
+控制器連上除濕機後，開啟控制頁，在「除濕機控制」下方切換「米家溫度欄顯示濕度」。設定儲存在本機，重新送電後沿用。
+
+| 開關 | 米家環境溫度欄 |
+|---|---|
+| 開啟（預設） | 顯示實測相對濕度的數字。例如濕度 65% 時顯示 65°C。米家面板單位維持 °C |
+| 關閉 | 固定傳送 25°C，僅供顯示，請勿用作實測溫度 |
+
+切換後，下一次米家模組輪詢就會使用新值。App 更新速度由模組和網路決定。此設定只改變除濕機傳給米家的顯示資料，實際目標濕度、控制頁、ESPHome 和 MQTT 的實測濕度均保留。接上空調時照常傳送回風溫度。
+
+## 除濕機自動風速
+
+**在 Home Assistant 中請選 ESPHome 的數值實體「除濕風速 DH Fan Level」**，範圍為 0～4。設為 0 啟用自動風速，1～4 為固定風量。若更新後仍只能選 1～4，請先核對版本，再重新載入該裝置的 ESPHome 整合。控制頁的除濕機風速區也可按「自動」。
+
+| 米家 12G 風速碼 | 除濕機風量等級 `0x0E` | ESPHome 數值 |
+|---|---|---|
+| `00` | 自動 | 0 |
+| `01` 或 `02` | 第 1 段 | 1 |
+| `03` | 第 2 段 | 2 |
+| `04` | 第 3 段 | 3 |
+| `05` | 第 4 段 | 4 |
+
+米家面板維持除濕模式。米家只改風速或 ESPHome 寫入風速數值時，電源 `0x00`、擺風 `0x08` 均維持原狀。若先前用 v0.7.8 試過自動，擺風可能已被開啟，升級後請依需要單獨設定。模擬器 v1.5.3 可在「風量等級」確認自動為 0，另有「自動出風」欄位顯示 `0x08`。
+
+原生風扇實體與 Matter 風扇使用四段固定風速，**0% 仍是關機**。啟用自動時，若電源開啟，這兩個介面保留最後一個固定檔位，重啟後還沒有固定檔位時暫以第 1 段表示開機。請以風速數值實體、米家或控制頁查看自動狀態。檔位不代表實測轉速。
+
+對照 [taixia 服務編號](https://github.com/tsunglung/taixia/blob/master/components/taixia/taixia.h#L103-L118)、[日立除濕機欄位](https://github.com/qqaatw/LibJciHitachi/blob/master/JciHitachi/model.py#L397-L406) 與[風速值](https://github.com/qqaatw/LibJciHitachi/blob/master/JciHitachi/model.py#L600-L623)。各品牌和機型支援的檔位可能不同，請以家電實際回報為準。
+
+## 富士通握手與通訊
+
+以 [ESP32-C3 的富士通元件](https://github.com/martinhladil/esphome_fujitsu_ac/tree/c0b3a533f5428bc1f10fb4cfb9fe1cd249ac9cbb) 為通訊基準，適用 UTY-TFSXW1 相容介面。D17 保留多品牌自動辨識及原有的實體。
+
+- 以 9600 8N1 雙向反相直接送 Init1、Init2，讀取 11 個能力暫存器，接著交替讀取 A、B 各 9 個暫存器。辨識時要求兩次 A 組有效資料。
+- 正常輪詢間隔 400 ms，等候回覆 200 ms。已連線時連續 5 次未收到有效回覆才重新握手。
+- 控制時逐筆寫入變動的暫存器，再整批回讀。以回讀或後續輪詢結果確認家電狀態。支援項目依設備能力與模式而定。
+
+### 用 CH340 測試
+
+先拔除家電整條線束。用 C6 的 USB-C 供電，接 3.3 V 邏輯的 CH340，GPIO20 TX 接 RX、GPIO19 RX 接 TX，兩者共地，不接 CH340 的 VCC。僅供模擬測試，切勿把 CH340 直接接家電。
+
+開啟 [TaiSEIA Lab v1.5.6](https://shihkefa.github.io/taiseia-device-lab/dist/index.html?v=1.5.6)，選「富士通 CH340 讀寫實驗」和 CH340 的連接埠。24000 是網頁端的取樣速率，D17 仍使用反相 9600。確認模擬器與 D17 雙方均顯示連線後，再從 ESPHome 調整溫度、風速等，核對模擬器與控制頁的實際值。切換已綁定的家電類型時才需要短按 BOOT 10 下重新辨識。
+
+## 使用範圍
+
+本機控制頁使用明文 HTTP 且無登入，ESPHome API 未啟用加密。請只在可信任的網路使用，勿轉發到公網。區網內可存取網頁的人可能操作家電、看到開放中的配對資訊或重設 Matter。MQTT 啟用 TLS 仍需保護設定頁所在的網路。
+
+此為開發測試版，使用範例 Matter 裝置證明憑證。平台可能提示未認證或限制加入。交付範圍不含各品牌實機驗收與產品認證。主程式為 [Universal-C6-Pairing.yaml](Universal-C6-Pairing.yaml)，建置環境為 ESPHome 2026.10.1 與 ESP-IDF 5.5.6。
+
+## 從 Git 原始碼建置
+
+在倉庫根目錄執行下列指令。若修改 `portal.html`，請先重新產生內嵌網頁。測試需要 Python 3.10 以上、支援 C++17 的 g++ 和 Node.js。
 
 ```sh
-python pairing-qa/build_portal_ui.py --portal universal_c6_components/pairing_portal
+python -B pairing-qa/build_portal_ui.py --portal universal_c6_components/pairing_portal
 esphome compile Universal-C6-Pairing.yaml
-node pairing-qa/portal_ui_interactions_0623_check.js
-python pairing-qa/fan_portal_regression_0623_check.py
-python pairing-qa/identity_0624_check.py
+python -B pairing-qa/run_d17_0712.py --out validation
 ```
 
-主機 C++ 測試需 C++17 g++；網頁測試需 Node.js。發布包通過 10 組軟體檢查與 100 項網頁操作檢查，並核對 Factory／App 結構、SHA256、4MB 分割區、Thread FTD／BLE 設定及編譯來源一致性。完整編譯與測試紀錄包含在 ZIP；其中 SDK 證據檔的 Thread 網路設定欄位已遮蔽。
-
-上述軟體檢查不等同實機驗證；CN105／X50A 的實際機型相容性與 X50A 擺風仍待測試。本次上傳未刷寫模組。
-
-本次上傳的原始碼與 BIN 對應已驗證的 v0.6.24 交付包。ZIP 沒有實機的配對資料、私人 Wi-Fi 憑證或可用的 Thread 網路資料；預設 AP 密碼 `12345678` 是使用者指定的公開設定入口密碼，與 Matter 配對碼分開。[公開內容核對紀錄](releases/v0.6.24/PUBLICATION-AUDIT.json)記錄完整包檢查範圍與雜湊。
-
-舊版說明保留於 [docs/history/](docs/history/)，Git 提交歷史與既有檔案保留。原始碼更新不會刷寫任何模組。
+[歷史版本](releases/) · [v0.6.24 版說明](docs/history/Universal-C6-Pairing-v0.6.24-NOTES.txt) · [每板配對身分備份](docs/PAIRING-BACKUP.txt)

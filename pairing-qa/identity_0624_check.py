@@ -26,9 +26,12 @@ def method(signature):
 globals_code = SOURCE[SOURCE.index('static constexpr const char *NVS_NAMESPACE'):SOURCE.index('class EspHomeCommissionableDataProvider')]
 storage = SOURCE[SOURCE.index('// The private identity partition'):SOURCE.index('namespace esphome::matter {')]
 setup = method('void MatterComponent::setup()')
-# Preserve the exact startup path through identity loading and the handshake
-# gate. SDK node construction after that gate is outside this storage fixture.
-setup = setup.split('  // Always update device-name', 1)[0] + '}\n'
+# Run the actual setup and STA gate. Stub only node creation after QR generation.
+loop = method('void MatterComponent::loop()')
+network_start = method('void MatterComponent::start_on_network_()')
+assert 'this->generate_commissioning_codes_();' in network_start
+network_start = network_start.split('  // Always update device-name', 1)[0] + '  started = true;\n}\n'
+assert 'RendezvousInformationFlag::kOnNetwork' in method('void MatterComponent::generate_commissioning_codes_()')
 reset = method('void MatterComponent::factory_reset()')
 reset_all = method('void MatterComponent::factory_reset_all()')
 
@@ -47,7 +50,7 @@ PREFIX = r'''
 #define ESP_LOGI(...) ((void)0)
 #define ESP_LOGE(...) ((void)0)
 #define ESP_LOGW(...) ((void)0)
-#define USE_MATTER_BLE_THREAD 1
+#define USE_WIFI 1
 #define BASE64_ENCODED_LEN(n) ((((n)+2)/3)*4)
 using esp_err_t=int;
 constexpr int ESP_OK=0, ESP_ERR_NVS_NOT_FOUND=1, ERROR=2, ESP_ERR_NVS_NO_FREE_PAGES=3;
@@ -61,7 +64,7 @@ bool mac_fail=false,crypto_fail=false,init_fail=false,open_fail=false,read_fail=
 bool write_fail=false,commit_fail=false,readback_fail=false,legacy_open_fail=false;
 bool default_initialized=true;
 int writes=0,commits=0,default_erases=0,factory_erases=0,reboots=0,qr_generations=0;
-int esp_efuse_mac_get_default(uint8_t *mac){if(mac_fail)return ERROR;memcpy(mac,board_mac.data(),6);return ESP_OK;}
+int esp_efuse_mac_get_default(uint8_t *mac){if(mac_fail)return ERROR;memcpy(mac,board_mac.data(),6);mac[6]=0xaa;mac[7]=0xbb;return ESP_OK;}
 namespace chip {
 struct ByteSpan {const uint8_t *p;size_t n;ByteSpan(const uint8_t*p,size_t n):p(p),n(n){}};
 struct MutableByteSpan {uint8_t *p;size_t n;MutableByteSpan(uint8_t*p,size_t n):p(p),n(n){}};
@@ -142,6 +145,14 @@ struct Preferences {void reset(){
  for(auto it=flash.begin();it!=flash.end();)if(it->first.rfind("nvs/",0)==0)it=flash.erase(it);else ++it;
 }} preferences,*global_preferences=&preferences;
 struct Application {void safe_reboot(){++reboots;}} App;
+namespace wifi {
+struct Radio {
+ bool disabled=false,connected=false,ap=false;
+ bool is_disabled() const {return disabled;}
+ bool is_connected() const {return connected;}
+ bool is_ap_active() const {return ap;}
+} radio,*global_wifi_component=&radio;
+}
 namespace appliance_auto {
 struct Appliance {bool known=true;bool configured()const{return known;}void clear_profile(){}} appliance,*global_appliance=&appliance;
 }
@@ -158,12 +169,13 @@ Platform &PlatformMgr(){return platform;}
 CLASS = r'''
 class MatterComponent {
  public:
- bool started=false,failed=false;
+ bool started=false,failed=false,waiting_for_wifi_=false;
+ bool is_failed()const{return failed;}
  uint16_t discriminator_=0;uint32_t passcode_=0;
  bool ready()const{return started;}
  void mark_failed(){failed=true;}
  void generate_commissioning_codes_(){++qr_generations;}
- void setup();void factory_reset();void factory_reset_all();
+ void setup();void loop();void start_on_network_();void factory_reset();void factory_reset_all();
  void set_timeout(const char*,int,std::function<void()> fn){fn();}
 };
 MatterComponent *global_matter_component=nullptr;
@@ -176,6 +188,7 @@ void clean(){
  write_fail=commit_fail=readback_fail=legacy_open_fail=false;writes=commits=0;
  default_erases=factory_erases=reboots=qr_generations=0;g_commissioning_data_ready=false;
  board_mac={0x02,0x11,0x22,0x33,0x44,0x55};appliance_auto::appliance.known=true;
+ wifi::radio={};wifi::global_wifi_component=&wifi::radio;
 }
 Entry &saved(){return flash["alefa_factory/chip-factory"]["identity-v1"];}
 void legacy_u32(const char *key,uint32_t v){
@@ -218,9 +231,31 @@ int main(){
  clean();legacy();MatterComponent early;appliance_auto::appliance.known=false;
  early.factory_reset_all();assert(default_erases==1&&saved().bytes.size()==RECORD_SIZE);
  cold();assert(load(d,p)&&p==38461925&&d==731);
- early.setup();assert(!early.failed&&qr_generations==0);
- appliance_auto::appliance.known=true;early.setup();assert(!early.failed&&qr_generations==1&&early.passcode_==p);
- puts("PASS: legacy migration before appliance handshake/early BOOT reset; QR startup uses preserved identity");
+ cold();early.setup();assert(!early.failed&&qr_generations==0&&early.passcode_==p&&early.discriminator_==d);
+ wifi::radio.connected=true;
+ for(int i=0;i<10;++i)early.loop();
+ assert(!early.waiting_for_wifi_&&!early.ready()&&qr_generations==0);
+ // A successful appliance identification reboots into a configured profile.
+ appliance_auto::appliance.known=true;cold();MatterComponent pending;pending.setup();
+ assert(!pending.failed&&pending.waiting_for_wifi_&&!pending.ready()&&qr_generations==0);
+ assert(pending.passcode_==p&&pending.discriminator_==d);
+ wifi::global_wifi_component=nullptr;pending.loop();assert(pending.waiting_for_wifi_&&qr_generations==0);
+ wifi::global_wifi_component=&wifi::radio;
+ for(bool disabled:{false,true})for(bool connected:{false,true})for(bool ap:{false,true}){
+  if(!disabled&&connected)continue;
+  wifi::radio={disabled,connected,ap};
+  for(int j=0;j<10;++j)pending.loop();
+  assert(pending.waiting_for_wifi_&&!pending.ready()&&qr_generations==0);
+ }
+ wifi::radio={false,true,true};pending.loop();
+ assert(!pending.waiting_for_wifi_&&pending.ready()&&qr_generations==1);
+ for(int j=0;j<20;++j){wifi::radio.connected=(j%2==0);pending.loop();}
+ assert(qr_generations==1&&pending.passcode_==p&&pending.discriminator_==d&&writes==1);
+ puts("PASS: legacy migration before legacy full reset; setup loads identity before handshake; connected STA with AP starts QR exactly once even across reconnects");
+ clean();legacy();init_fail=true;MatterComponent blocked;blocked.setup();
+ wifi::radio.connected=true;blocked.loop();
+ assert(blocked.failed&&!blocked.ready()&&qr_generations==0&&writes==0);
+ puts("PASS: failed identity initialization cannot publish Matter codes on a connected STA");
  clean();legacy();legacy_u32("iteration-count",2048);
  std::string b64="AAECAwQFBgcICQoLDA0ODxAREhMUFRYXGBkaGxwdHh8=";
  flash["nvs/chip-factory"]["salt"]={1,{b64.begin(),b64.end()}};
@@ -264,7 +299,7 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--emit-cpp', type=Path)
     args = parser.parse_args()
-    cpp = PREFIX + HEADER + globals_code + storage + CLASS + setup + reset + reset_all + TESTS
+    cpp = PREFIX + HEADER + globals_code + storage + CLASS + setup + loop + network_start + reset + reset_all + TESTS
     if args.emit_cpp:
         args.emit_cpp.write_text(cpp, encoding='utf-8')
         print('WROTE:', args.emit_cpp)

@@ -2,6 +2,9 @@
 #include "service_semantics.h"
 #include "cn105_protocol.h"
 #include "x50_protocol.h"
+#include "mhi_bus.h"
+#include "fujitsu_protocol.h"
+#include "ac_uart.h"
 #include "esphome/core/component.h"
 #include "esphome/core/helpers.h"
 #include "esphome/components/uart/uart.h"
@@ -24,6 +27,7 @@ enum class EntityProfile : uint8_t { ANY = 0, TAI_AC = 1, TAI_DEHUM = 2 };
 
 class AutoServiceSwitch : public switch_::Switch, public Component {
  public:
+  bool ac_switch() const {return profile_==EntityProfile::TAI_AC;}
   void set_parent(ApplianceAuto *p) { parent_ = p; }
   void set_service(uint8_t v) { service_ = v; }
   uint8_t service_id() const { return service_; }
@@ -119,7 +123,9 @@ struct StoredProfile {
   uint32_t magic{0x0601a1ef};
   Profile type{Profile::UNKNOWN}; uint8_t inverted{0};
   char brand[40]{}, model[40]{};
+  uint8_t fu_features{}; // Previously tail padding, only used with FUJITSU_AC.
 };
+static_assert(sizeof(StoredProfile)==88, "Keep the deployed profile blob layout");
 class ApplianceAuto : public Component, public uart::UARTDevice,
                       public chip::app::Clusters::FanControl::Delegate {
  public:
@@ -141,12 +147,15 @@ class ApplianceAuto : public Component, public uart::UARTDevice,
   void register_service_binary_sensor(AutoServiceBinarySensor *p) { service_binary_sensors_.push_back(p); }
   void register_service_select(AutoServiceSelect *p) { service_selects_.push_back(p); }
   void register_service_sensor(AutoServiceSensor *p) { service_sensors_.push_back(p); }
+  bool long_mhi() const { return mhi_bytes_==33; }
+  bool fu_supports(int id) const { return profile()==Profile::FUJITSU_AC && (stored_.fu_features & fujitsu::feature_bit(id)); }
   Profile profile() const { return stored_.type; }
+  bool pairing_profile_valid() const { return configured() && !mismatch_ && !migration_required_; }
   bool configured() const { return profile()!=Profile::UNKNOWN; }
   // Require a fresh status frame before reporting the appliance as online.
   bool online() const {
     return configured() && online_ && !mismatch_ && phase_==Phase::READY &&
-           uint32_t(millis() - last_status_ms_) < 15000;
+           uint32_t(millis() - last_status_ms_) < (profile()==Profile::MHI_AC ? mhi::STALE_MS : 15000);
   }
   bool endpoint_enabled(uint16_t id) const {
     if (id == 1 || id == 2) return is_ac(profile());
@@ -155,14 +164,20 @@ class ApplianceAuto : public Component, public uart::UARTDevice,
   const char *device_name() const { return profile()==Profile::TAI_DEHUM ? "除濕機" : "Alpha 空調"; }
   uint8_t speed_max() const { return 4; }
   std::string status_json(); // mutex-protected immutable snapshot for HTTP task
-  void clear_profile();
+  bool clear_profile();
+  void reidentify();
   void request_climate(int mode, float target, int fan=-1);
   void request_fan(int speed);
   void request_power(bool on);
   void request_service(uint8_t service, uint16_t value);
+  // Main-loop bridge boundary. Reads confirmed, fresh appliance state only;
+  // masked writes preserve power when only mode/temperature/fan was changed.
+  bool read_bridge_state(State &out) const;
+  bool request_external_control(int power, int mode, float target, int fan);
   // Control endpoint used by the local setup page. It is deliberately kept
   // behind the same online/configured gate as the native ESPHome entities.
   bool portal_control(const std::string &command, int service, int value);
+  bool mqtt_control(const std::string &command, int service, int value);
   bool portal_ready() const { return control_ready_.load(); }
   bool validate_portal_control_(const std::string &command, int service, int value) const;
   void request_vertical_swing(bool enabled) { request_swing(false, enabled); }
@@ -180,11 +195,22 @@ class ApplianceAuto : public Component, public uart::UARTDevice,
   void OnFanDriveStateChanged(const chip::app::Clusters::FanControl::FanDriveState &state) override;
   void OnRockSettingChanged(chip::BitMask<chip::app::Clusters::FanControl::RockBitmap> value) override;
  protected:
-  enum class Phase { REGISTER, ID1, ID2, BRAND, MODEL, SERVICES, STATUS1, STATUS2, READY };
+  enum class Phase { REGISTER, ID1, ID2, BRAND, MODEL, SERVICES, STATUS1, STATUS2, VERIFY_ID, READY };
   enum class Purpose { PROBE, POLL, TEMPERATURE, WRITE };
+  bool mhi_loop_();
+  bool spi_started_{}, listening_{}, resume_probe_{};
+  uint32_t listen_since_{};
+  uint8_t mhi_bytes_{};
   bool set_wire_(bool s21, bool inverted);
   void begin_probe_(uint8_t candidate);
   void probe_next_();
+  void fujitsu_next_();
+  void fujitsu_complete_(bool ok,const std::vector<uint8_t>&frame);
+  bool fujitsu_control_(int power,int mode,float target,int fan);
+  fujitsu::Session fu_;
+  ac_uart::Session ac_bus_;
+  void ac_uart_next_();
+  void ac_uart_complete_(bool ok,const State &sample);
   void send_(std::vector<uint8_t> frame, Purpose purpose);
   void receive_();
   void complete_(bool ok, const std::vector<uint8_t>& frame={});

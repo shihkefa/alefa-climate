@@ -1,27 +1,35 @@
-# ESPHome Native API over Wi-Fi + Matter BLE commissioning into Thread.
-# ESP32-C6 SuperMini, ESP-IDF. No preconfigured Thread dataset.
+# ESPHome Native API over Wi-Fi + Matter over Wi-Fi (on-network commissioning).
+# ESP32-C6 SuperMini, ESP-IDF. ESPHome owns the Wi-Fi station.
 # Experimental firmware: USB flash and hardware validation required.
+# D17 MHI CNS SPI slave: GPIO20 MISO / GPIO19 MOSI / GPIO18 SCK. Internal CS.
 # UART TX20/RX19. Runtime detection: TaiSEIA 9600 8N1 / S21 2400 8E2 / CN105 2400 8E1 / X50A 9600 8E1.
+# Fujitsu TFSXW1: inverted 9600 8N1 with timed wake-up, then plain UART for bench simulation.
+# Gree: 4800 8E1. Midea AC: 9600 8N1. Both non-inverted.
 # Requires the correct level shifter and appliance connector; software cannot identify wiring.
+# Mijia module: separate 3.3V UART, TX6/RX7, 115200 8N1.
+# MHCB12G product firmware uses PIN3/PIN4 (P2_6/P2_5), as confirmed by user.
+# Cross TX/RX according to vendor direction; PIN12/PIN13 are production UART0.
 
 substitutions:
   devicename: alefa-climate
   upper_devicename: "Alpha"
   tx_pin_io: GPIO20
   rx_pin_io: GPIO19
+  mijia_tx_pin_io: GPIO6
+  mijia_rx_pin_io: GPIO7
   setup_password: "12345678"
 
 esphome:
   name: ${devicename}
   friendly_name: ${upper_devicename}
   # Share the toolchain cache; delivered AC BINs remain in historical releases.
-  build_path: build/hitachi-c6-pairing
+  build_path: build/aw070
   min_version: 2026.10.1
-  comment: "Auto TaiSEIA AC/dehumidifier + Daikin S21 + Matter + return-air temperature"
+  comment: "D17 TaiSEIA/S21/X50A/CN105/MHI/Fujitsu/Gree/Midea + Matter Wi-Fi + MQTT"
   name_add_mac_suffix: true
   project:
     name: "alefa.universal-c6"
-    version: "0.6.24"
+    version: "0.7.12"
 
 esp32:
   variant: ESP32C6
@@ -36,7 +44,7 @@ external_components:
   - source:
       type: local
       path: universal_c6_components
-    components: [matter, pairing_portal, appliance_auto]
+    components: [matter, pairing_portal, appliance_auto, mijia_bridge]
 
 network:
   enable_ipv6: true
@@ -70,14 +78,16 @@ interval:
   - interval: 80ms
     then:
       - lambda: |-
-          // Green requires a fresh appliance handshake. Blue represents a
-          // Matter fabric; red is active Wi-Fi/AP only before Thread pairing.
+          // Green follows verified appliance traffic. Red follows the station only.
+          // Blue requires a committed Matter fabric AND live home Wi-Fi.
           // Blend and breathe across simultaneous active states.
           static float phase = 0.0f;
           phase += 0.10f;
           if (phase > 6.2831853f) phase -= 6.2831853f;
-          const float brightness = 0.12f + 0.18f * (0.5f + 0.5f * sinf(phase));
-          const bool paired = id(matter_bridge).commissioned();
+          auto *radio = esphome::wifi::global_wifi_component;
+          const bool wifi_up = radio && !radio->is_disabled();
+          const bool station = wifi_up && radio->is_connected();
+          const bool paired = station && id(matter_bridge).commissioned();
           float colors[3][3];
           int count = 0;
           if (id(appliance).online()) {
@@ -85,11 +95,20 @@ interval:
           }
           if (paired) {
             colors[count][0]=0; colors[count][1]=0; colors[count++][2]=1;
-          } else if (!esphome::wifi::global_wifi_component->is_disabled()) {
+          }
+          if (station) {
             colors[count][0]=1; colors[count][1]=0; colors[count++][2]=0;
           }
-          if (count == 0) { id(status_rgb).turn_off().perform(); return; }
+          if (count == 0) {
+            auto off = id(status_rgb).turn_off();
+            off.set_transition_length(0);
+            off.perform();
+            return;
+          }
           const float position = phase / 6.2831853f * count;
+          // Peak on EACH pure color. With one shared dip per cycle the
+          // red segment was almost black through the WS2812 gamma curve.
+          const float brightness = 0.16f + 0.14f * (0.5f + 0.5f * cosf(phase * count));
           const int first = int(position) % count, next = (first + 1) % count;
           const float mix = position - int(position);
           auto call = id(status_rgb).turn_on();
@@ -100,17 +119,47 @@ interval:
                        colors[first][2]*(1-mix)+colors[next][2]*mix);
           call.perform();
 
-# ESPHome integration uses Wi-Fi. Matter independently uses Thread.
+# ESPHome integration uses Wi-Fi. Matter shares the same station.
 # 4 MB single-app layout: updates use USB, not OTA.
 api:
   reboot_timeout: 0s
 
 uart:
-  id: uart_taixia
-  tx_pin: ${tx_pin_io}
-  rx_pin: ${rx_pin_io}
-  baud_rate: 9600
-  rx_buffer_size: 512
+  - id: uart_taixia
+    tx_pin: ${tx_pin_io}
+    rx_pin: ${rx_pin_io}
+    baud_rate: 9600
+    rx_buffer_size: 512
+  - id: uart_mijia
+    tx_pin: ${mijia_tx_pin_io}
+    rx_pin:
+      number: ${mijia_rx_pin_io}
+      mode:
+        input: true
+        pullup: true
+    baud_rate: 115200
+    data_bits: 8
+    parity: NONE
+    stop_bits: 1
+    rx_buffer_size: 256
+    rx_full_threshold: 1
+    rx_timeout: 2
+    flush_timeout: 20ms
+
+mijia_bridge:
+  id: mijia_module
+  uart_id: uart_mijia
+  appliance_id: appliance
+  address: 1
+  poll_interval: 1s
+  dehumidifier_power_only: false
+  dehumidifier_fan_control: true
+  status:
+    name: "米家模組配網狀態"
+    entity_category: diagnostic
+  recent_response:
+    name: "米家模組最近有回覆"
+    entity_category: diagnostic
 
 appliance_auto:
   id: appliance
@@ -135,11 +184,16 @@ binary_sensor:
     filters:
       - delayed_on: 30ms
       - delayed_off: 30ms
-    on_click:
-      - min_length: 10s
-        max_length: 60s
-        then:
-          - lambda: id(matter_bridge).factory_reset_all();
+    on_state:
+      then:
+        - lambda: |-
+            const auto action = id(setup_portal).button_edge(x);
+            if (action == esphome::pairing_portal::Action::MIJIA) {
+              ESP_LOGI("mijia.bridge", "BOOT 10s: requesting 12G pairing");
+              id(mijia_module).start_pairing();
+            } else if (action == esphome::pairing_portal::Action::APPLIANCE) {
+              id(appliance).reidentify();
+            }
   - platform: status
     name: Status
   - platform: appliance_auto
@@ -241,7 +295,7 @@ switch:
     service: 57
     profile: ac
   - platform: appliance_auto
-    name: "自動風量 DH Auto"
+    name: "自動擺風 DH Auto"
     appliance_id: appliance
     service: 8
     profile: dehumidifier
@@ -332,7 +386,7 @@ number:
     name: "除濕風速 DH Fan Level"
     appliance_id: appliance
     service: 14
-    min_value: 1
+    min_value: 0
     max_value: 4
     step: 1
     profile: dehumidifier
@@ -365,8 +419,6 @@ sensor:
     name: Internal Temperature
 
 matter:
-  ble_thread: true
-  pause_wifi_during_commissioning: true
   id: matter_bridge
   product_name: "Alpha Universal"
   endpoints:
@@ -398,14 +450,13 @@ matter:
         with_features: [multi_speed]
 
 button:
+  - platform: template
+    name: "米家模組開始配網"
+    entity_category: config
+    on_press:
+      - lambda: id(mijia_module).start_pairing();
   - platform: restart
     name: Restart
-  - platform: template
-    name: Matter Factory Reset
-    entity_category: config
-    disabled_by_default: true
-    on_press:
-      - matter.factory_reset:
 
 text_sensor:
   - platform: wifi_info

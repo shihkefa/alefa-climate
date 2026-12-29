@@ -40,21 +40,8 @@ public:
   bool commissioned() const { return this->commissioned_.load(); }
   bool pairing_open() const { return this->pairing_open_.load(); }
   bool ready() const { return this->ready_.load(); }
-  bool wifi_paused() const { return this->wifi_paused_.load(); }
   const std::string &qr_code() const { return this->qr_code_; }
   const std::string &manual_code() const { return this->manual_pairing_code_; }
-
-  // When enabled, stop ESPHome Wi-Fi after the BLE PASE session starts so the
-  // ESP32-C6 radio can complete Thread commissioning with less 2.4 GHz
-  // contention. Keep Wi-Fi off after successful pairing and on later boots;
-  // restore it only after an unsuccessful attempt leaves no Matter fabric.
-  void set_pause_wifi_during_commissioning(bool value) {
-    this->pause_wifi_during_commissioning_ = value;
-  }
-  // Called by CHIP device-event callbacks; the actual Wi-Fi operation is
-  // deferred to ESPHome's main loop.
-  void request_wifi_pause_();
-  void request_wifi_resume_();
 
 #ifdef USE_TEXT_SENSOR
   void set_manual_pairing_code_sensor(text_sensor::TextSensor *sensor) {
@@ -136,13 +123,8 @@ private:
   std::atomic<bool> commissioned_{false};
   std::atomic<bool> pairing_open_{false};
   std::atomic<bool> ready_{false};
-  std::atomic<bool> wifi_paused_{false};
-  std::atomic<bool> wifi_pause_requested_{false};
-  std::atomic<bool> wifi_pause_pending_{false};
-  std::atomic<bool> wifi_resume_pending_{false};
-  bool pause_wifi_during_commissioning_{false};
-  void apply_wifi_pause_();
-  void apply_wifi_resume_();
+  bool waiting_for_wifi_{false};
+  void start_on_network_();
   void generate_commissioning_codes_();
   // Defined in matter_endpoints.cpp
   bool create_endpoints_(esp_matter::node_t *node);

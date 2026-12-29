@@ -1,20 +1,25 @@
 """Emit actual UART state-machine methods with a fake byte transport and clock.
-No appliance protocol or state transition is reimplemented by the fixture.
+The simulated indoor unit replies independently of the production codecs.
 Run emitted C++ with g++ -std=c++17 -fsanitize=undefined.
 """
 from pathlib import Path
+import argparse
 import importlib.util
 root=Path(__file__).resolve().parents[1]
 spec=importlib.util.spec_from_file_location('fan_check',Path(__file__).with_name('fan_portal_regression_0623_check.py'))
 base=importlib.util.module_from_spec(spec);spec.loader.exec_module(base)
 source=(root/'universal_c6_components/appliance_auto/appliance_auto.cpp').read_text(encoding='utf-8')
-names=['begin_probe_','probe_next_','send_','receive_','complete_','accept_profile_','poll_','loop','control_allowed_','matter_target','matter_mode','x50_telemetry_','send_handshake_beeper_']
+names=['request_external_control','mhi_loop_','begin_probe_','probe_next_','send_','receive_','complete_','accept_profile_','poll_','loop','control_allowed_','matter_target','matter_mode','x50_telemetry_','send_handshake_beeper_']
+names+=['fujitsu_next_', 'fujitsu_complete_', 'ac_uart_next_', 'ac_uart_complete_', 'set_wire_']
+names+=['mqtt_control','clear_profile','reidentify']
 methods=[base.extract_method(source,n) for n in names]
 declarations='\n'.join(m.split('{',1)[0].replace('ApplianceAuto::','')+';' for m in methods)
 declarations=declarations.replace("const std::vector<uint8_t>&frame)","const std::vector<uint8_t>&frame={})")
 extra=r"""
-  enum class Phase {REGISTER,ID1,ID2,BRAND,MODEL,SERVICES,STATUS1,STATUS2,READY};
+  enum class Phase {REGISTER,ID1,ID2,BRAND,MODEL,SERVICES,STATUS1,STATUS2,VERIFY_ID,READY};
   Phase phase_{Phase::REGISTER};
+  bool spi_started_{},listening_{},resume_probe_{};
+  uint32_t listen_since_{};
   uint8_t candidate_{0};
   bool online_{false},mismatch_{false},rebooting_{false},migration_required_{false},s21_ack_{false};
   bool storage_ok{true},profile_saved{false},failed{false};
@@ -27,7 +32,6 @@ extra=r"""
   std::deque<uint8_t> input;
   std::vector<std::vector<uint8_t>> output;
   std::map<std::string,std::function<void()>> timers;
-  bool set_wire_(bool s21,bool) {wire_s21_=s21;input.clear();return true;}
   bool save_profile_() {profile_saved=storage_ok;if(storage_ok)saved_profile=detected_;return storage_ok;}
   void mark_failed(){failed=true;}
   bool available(){return !input.empty();}
@@ -38,21 +42,74 @@ extra=r"""
   void fire(const std::string &name){auto fn=timers.at(name);timers.erase(name);fn();}
 """
 base.STUB=base.STUB.replace('  bool control_allowed_() const { return allowed_; }','')
-base.STUB=base.STUB.replace('  bool online() const { return configured() && allowed_; }',
-    '  bool online() const { return control_allowed_(); }')
+# A retry can suspend writes without making the last valid sample stale.
+# Test the production freshness gate separately from control_allowed_().
+header=(root/'universal_c6_components/appliance_auto/appliance_auto.h').read_text(encoding='utf-8')
+start=header.index('  bool online() const {')
+end=header.index('\n  }',start)+4
+base.STUB=base.STUB.replace('  bool online() const { return configured() && allowed_; }',header[start:end])
 base.STUB=base.STUB.replace('__DECLARATIONS__',extra+declarations+'\n__DECLARATIONS__')
 harness=base.make_harness(root/'universal_c6_components')
 harness=harness.split('\n}  // namespace esphome::appliance_auto\nusing namespace',1)[0]
 harness=harness.replace('uint32_t millis(){return 100000;}','uint32_t now_ms=100000; uint32_t millis(){return now_ms;}')
 fixtures=r"""
 #include <cstring>
+#include <cstdlib>
+#include <fstream>
 #include <map>
 #include <functional>
 #define ESP_LOGW(...) ((void)0)
 #define ESP_LOGI(...) ((void)0)
+#define ESP_LOGE(...) ((void)0)
+using uart_port_t = int;
+constexpr int ESP_OK=0, UART_SIGNAL_TXD_INV=1, UART_SIGNAL_RXD_INV=2;
+// Deliberately no generic NVS erase or identity API in this harness.
+using nvs_handle_t=int;
+constexpr int NVS_READWRITE=1, ESP_ERR_NVS_NOT_FOUND=3;
+struct FakeProfileStorage {
+  int fail_at{},opened{},marked{},erased{},committed{},closed{},silenced{};
+  bool absent{};
+} nv;
+int nvs_open(const char *ns,int mode,nvs_handle_t *h) {
+  assert(std::string(ns)=="alefa-auto" && mode==NVS_READWRITE);
+  ++nv.opened;*h=12;return nv.fail_at==1?-1:ESP_OK;
+}
+int nvs_set_u32(nvs_handle_t h,const char *key,uint32_t value) {
+  assert(h==12 && std::string(key)=="reset-ok" && value==0x0601a1ef);
+  ++nv.marked;return nv.fail_at==2?-1:ESP_OK;
+}
+int nvs_erase_key(nvs_handle_t h,const char *key) {
+  assert(h==12 && std::string(key)=="profile" && nv.marked==1);
+  ++nv.erased;return nv.fail_at==3?-1:nv.absent?ESP_ERR_NVS_NOT_FOUND:ESP_OK;
+}
+int nvs_commit(nvs_handle_t h) {
+  assert(h==12 && nv.erased==1);++nv.committed;return nv.fail_at==4?-1:ESP_OK;
+}
+void nvs_close(nvs_handle_t h){assert(h==12);++nv.closed;}
+namespace esphome::appliance_auto::mhi {void silence(){++nv.silenced;queued={};}}
+// No GPIO takeover or manual wake stage. Require the D17 terminal pinout
+// when handing the pins back from the passive MHI detector to UART.
+int uart_inverted=0,pin_assignments=0;
+int uart_set_pin(int port,int tx,int rx,int rts,int cts){
+  assert(port==1&&tx==20&&rx==19&&rts==-1&&cts==-1);
+  ++pin_assignments;return ESP_OK;
+}
+int uart_set_line_inverse(uart_port_t port,int mask){
+  if(port!=1)return -1;
+  uart_inverted=mask;return ESP_OK;
+}
 namespace esphome {
 struct FakeApp {int reboots=0;void safe_reboot(){++reboots;}} App;
-namespace uart {struct IDFUARTComponent {void flush_input(){}};}
+namespace uart {
+constexpr int UART_CONFIG_PARITY_NONE=0, UART_CONFIG_PARITY_EVEN=2;
+struct IDFUARTComponent {
+ int baud{},parity{},bits{},stops{};
+ void flush_input(){} void flush(){} void set_flush_timeout(int){}
+ void set_baud_rate(int x){baud=x;} void set_parity(int x){parity=x;}
+ void set_data_bits(int x){bits=x;} void set_stop_bits(int x){stops=x;}
+ int apply_settings_live(){return ESP_OK;} int get_hw_serial_number() const {return 1;}
+};
+}
 }
 """
 pos=harness.index('namespace esphome::appliance_auto {',harness.index('namespace matter {'))
@@ -98,7 +155,7 @@ void x50_workflow() {
  {ApplianceAuto h;h.begin_probe_(6);query(h);feed(h,x50_query(0xaa));CHECK(h.waiting_);
   feed(h,x50_reply(0xbb,{}));CHECK(h.waiting_&&!h.online());
   feed(h,x50_reply(0xaa,{0}));CHECK(h.candidate_==7&&!h.online());
-  query(h);now_ms+=701;h.receive_();CHECK(h.candidate_==0);}
+  query(h);now_ms+=701;h.receive_();CHECK(h.candidate_==8&&!h.wire_x50_);}
  ApplianceAuto first;x50_identify(first);CHECK(first.profile_saved&&first.rebooting_);
  CHECK(first.saved_profile.type==Profile::X50_AC);CHECK(!first.online());
  ApplianceAuto h;h.profile_=Profile::X50_AC;h.stored_=first.saved_profile;
@@ -199,6 +256,38 @@ void beeper_workflow_checks() {
 
 
 int main() {
+  {
+    using namespace esphome::appliance_auto::mhi;
+    ApplianceAuto cold;cold.spi_started_=cold.listening_=true;cold.listen_since_=now_ms;
+    cold.loop();CHECK(cold.output.empty()&&!cold.profile_saved);
+    clock_present=true;now_ms+=1500;cold.loop();CHECK(cold.listening_&&!cold.profile_saved);
+    Sample s{};s.at=now_ms;s.bytes=20;s.power=true;s.mode=3;s.target=48;s.room=161;s.speed=3;
+    injected=s;cold.loop();CHECK(cold.profile_saved&&cold.rebooting_&&!cold.online());
+    CHECK(cold.saved_profile.type==Profile::MHI_AC);
+    ApplianceAuto h;h.profile_=Profile::MHI_AC;h.stored_=cold.saved_profile;h.spi_started_=h.listening_=true;
+    injected=s;h.loop();CHECK(h.online()&&!h.beeper_armed_&&h.native_climate_.current_temperature==25);
+    CHECK(h.request_external_control(-1,4,22,3)&&queued.mode==4&&queued.target==22&&queued.fan==3&&queued.power==-1);
+    queued={};
+    CHECK(h.snapshot_json_.find("MHI CNS SPI")!=std::string::npos);
+    CHECK(!h.portal_control("horizontal",-1,1));CHECK(h.portal_control("vertical",-1,1)&&queued.vertical==1);
+    CHECK(h.portal_control("fan",-1,0)&&queued.fan==0&&queued.power==-1);
+    CHECK(h.portal_control("mode",-1,8)&&queued.power==1&&queued.mode==8);
+    CHECK(h.portal_control("target",-1,16)&&queued.target==16);
+    CHECK(!h.portal_control("target",-1,31));
+    s.bytes=33;s.at=++now_ms;injected=s;h.loop();
+    CHECK(h.long_mhi()&&h.portal_control("horizontal",-1,1)&&queued.horizontal==1);
+    h.request_power(false);CHECK(queued.power==0&&queued.fan==-1&&queued.horizontal==-1);
+    queued={};h.matter_fan_mode(5);CHECK(queued.fan==0&&queued.power==-1);
+    h.matter_vertical_swing(2);CHECK(queued.vertical==1&&h.output.empty());
+    now_ms+=601;h.loop();CHECK(!h.online()&&!h.portal_control("power",-1,1));
+    s.at=++now_ms;injected=s;h.loop();CHECK(h.online());
+    ApplianceAuto wrong;wrong.spi_started_=true;wrong.profile_=Profile::CN105_AC;
+    injected=s;wrong.loop();CHECK(wrong.mismatch_&&!wrong.online()&&!wrong.profile_saved);
+    clock_present=false;ApplianceAuto legacy;legacy.listening_=legacy.spi_started_=true;
+    legacy.listen_since_=now_ms;now_ms+=1250;legacy.loop();CHECK(!legacy.listening_);
+    now_ms+=310;legacy.loop();CHECK(!legacy.output.empty());
+    std::puts("PASS MHI detection, UART fallback, mismatch, portal, Mijia, Matter, offline, reconnect");
+  }
  beeper_workflow_checks();
  x50_workflow();
   {
@@ -248,18 +337,41 @@ int main() {
     CHECK(!storage.profile_saved&&!storage.rebooting_&&!storage.online());
   }
   {
-    // Failed probes scan both polarities and all three protocols without writes.
+    // Failed probes advance through both polarities to the Fujitsu inverted UART.
     ApplianceAuto h;h.begin_probe_(4);query(h);now_ms+=2001;h.receive_();CHECK(h.candidate_==5);
     query(h);now_ms+=2001;h.receive_();CHECK(h.candidate_==6&&h.wire_x50_&&!h.wire_cn105_&&!h.wire_s21_);
     query(h);now_ms+=701;h.receive_();CHECK(h.candidate_==7);
-    query(h);now_ms+=701;h.receive_();CHECK(h.candidate_==0);
+    query(h);now_ms+=701;h.receive_();CHECK(h.candidate_==8);
+    for(int i=0;i<4;++i){query(h);now_ms+=1101;h.receive_();}
+    CHECK(h.candidate_==ac_uart::FUJITSU);
+    // A previously commissioned non-Fujitsu unit skips the Fujitsu UART probe.
+    h.profile_=Profile::TAI_AC;h.stored_.type=Profile::TAI_AC;
+    h.begin_probe_(7);query(h);now_ms+=701;h.receive_();CHECK(h.candidate_==ac_uart::GREE);
+    for(int i=0;i<4;++i){query(h);now_ms+=1101;h.receive_();}CHECK(h.candidate_==0);
     for(int i=0;i<2;i++){query(h);now_ms+=701;h.receive_();}
     CHECK(h.candidate_==1);
     CHECK(!h.online()&&!h.profile_saved);
   }
   std::puts("PASS: actual UART methods reject echoes/corruption/unrelated replies, require handshake+two status frames, preserve target encoding, reboot once, reject profile mismatch/storage failure, gate on missing ACK and scan candidates");
+  fujitsu_workflow();
+  gm_workflow();
+  legacy_id_tests();
+  cross_protocol_tests();
 }
 """
-out=root/'pairing-qa/uart-workflow-0623.cpp'
+spec=importlib.util.spec_from_file_location('fujitsu_integration',Path(__file__).with_name('fujitsu_integration.py'))
+fu=importlib.util.module_from_spec(spec);spec.loader.exec_module(fu)
+harness=harness.replace('\nint main() {','\n'+fu.TESTS+'\nint main() {',1)
+spec=importlib.util.spec_from_file_location('gm_integration',Path(__file__).with_name('gree_midea_integration.py'))
+gm=importlib.util.module_from_spec(spec);spec.loader.exec_module(gm)
+harness=harness.replace('\nint main() {','\n'+gm.TESTS+'\nint main() {',1)
+from legacy_identification import TESTS as legacy_tests
+harness=harness.replace('\nint main() {','\n'+legacy_tests+'\nint main() {',1)
+from cross_protocol import TESTS as matrix_tests
+harness=harness.replace('\nint main() {','\n'+matrix_tests+'\nint main() {',1)
+parser=argparse.ArgumentParser(description=__doc__)
+parser.add_argument('--emit-cpp',type=Path,default=root/'pairing-qa/uart-workflow-0623.cpp')
+out=parser.parse_args().emit_cpp
+out.parent.mkdir(parents=True,exist_ok=True)
 out.write_text(harness,encoding='utf-8')
 print('WROTE:',out)

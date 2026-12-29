@@ -116,8 +116,6 @@ CONFIG_SCHEMA = cv.All(
     cv.Schema(
         {
             cv.GenerateID(): cv.declare_id(MatterComponent),
-            cv.Optional("ble_thread", default=False): cv.boolean,
-            cv.Optional("pause_wifi_during_commissioning", default=False): cv.boolean,
             cv.Optional(CONF_DISCRIMINATOR): cv.int_range(min=0, max=4095),
             cv.Optional(CONF_PASSCODE): _validate_passcode,
             # Vendor name
@@ -155,13 +153,8 @@ CONFIG_SCHEMA = cv.All(
 
 def _final_validate(config: dict):
     full_config = fv.full_config.get()
-    if config["ble_thread"]:
-        if "openthread" in full_config:
-            raise cv.Invalid("ble_thread owns the Thread stack; omit openthread and thread_dataset")
-        if "esp32_ble" in full_config or "esp32_ble_tracker" in full_config:
-            raise cv.Invalid("Matter owns NimBLE; ESPHome BLE components cannot share this stack")
-    if "openthread" in full_config:
-        cv.validate_esphome_version(MIN_ESPHOME_THREAD_VERSION)
+    if "wifi" not in full_config or "openthread" in full_config:
+        raise cv.Invalid("D17 v0.7 uses Matter over Wi-Fi only")
     if CORE.using_toolchain_esp_idf:
         cv.validate_esphome_version(MIN_ESPHOME_IDF_TOOLCHAIN_VERSION)
 
@@ -197,10 +190,6 @@ async def _set_executable_component_name():
 async def to_code(config: ConfigType):
     var = cg.new_Pvariable(config[CONF_ID])
     await cg.register_component(var, config)
-    cg.add(var.set_pause_wifi_during_commissioning(
-        config["pause_wifi_during_commissioning"]
-    ))
-
     add_idf_component(
         name="davidvtwout/esp_matter",
         ref=ESP_MATTER_VERSION,
@@ -241,116 +230,31 @@ async def to_code(config: ConfigType):
         cg.add_define("MATTER_PASSCODE", config[CONF_PASSCODE])
     _configure_basic_information(config)
 
-    use_openthread = "openthread" in CORE.loaded_integrations
-    use_wifi = "wifi" in CORE.loaded_integrations
-    use_ethernet = "ethernet" in CORE.loaded_integrations
-    if config["ble_thread"]:
-        # Wi-Fi remains exclusively managed by ESPHome (Native API and portal).
-        # CHIP advertises a Thread Network Commissioning cluster, receives the
-        # dataset via BLE, and owns OpenThread/SRP/NVS. No fixed dataset exists.
-        cg.add_define("USE_MATTER_BLE_THREAD")
-        from esphome.components.esp32 import (
-            include_builtin_idf_component, require_mbedtls_ecp,
-            require_mbedtls_tls_server, require_mbedtls_tls_extras,
-        )
-        for component in ("bt", "openthread", "esp_coex", "ieee802154", "esp_phy"):
-            include_builtin_idf_component(component)
-        require_mbedtls_ecp()
-        require_mbedtls_tls_server()
-        require_mbedtls_tls_extras(("CONFIG_MBEDTLS_CCM_C", "CONFIG_MBEDTLS_ECDSA_DETERMINISTIC"))
-        for key, value in {
-            "CONFIG_ENABLE_MATTER_OVER_THREAD": True,
-            "CONFIG_ESP_MATTER_ENABLE_OPENTHREAD": True,
-            "CONFIG_OPENTHREAD_ENABLED": True,
-            "CONFIG_IEEE802154_ENABLED": True,
-            "CONFIG_OPENTHREAD_RADIO_NATIVE": True,
-            "CONFIG_OPENTHREAD_DIAG": False,
-            "CONFIG_OPENTHREAD_FTD": True,
-            "CONFIG_OPENTHREAD_SRP_CLIENT": True,
-            "CONFIG_OPENTHREAD_DNS_CLIENT": True,
-            "CONFIG_OPENTHREAD_CLI": False,
-            "CONFIG_OPENTHREAD_CONSOLE_ENABLE": False,
-            "CONFIG_ENABLE_WIFI_STATION": False,
-            "CONFIG_ENABLE_WIFI_AP": False,
-            "CONFIG_ENABLE_CHIPOBLE": True,
-            # The device stores a unique passcode/discriminator in NVS and
-            # supplies the matching PAKE verifier through our provider.
-            "CONFIG_CUSTOM_COMMISSIONABLE_DATA_PROVIDER": True,
-            "CONFIG_BT_ENABLED": True,
-            "CONFIG_BT_BLUEDROID_ENABLED": False,
-            "CONFIG_BT_NIMBLE_ENABLED": True,
-            "CONFIG_BT_NIMBLE_EXT_ADV": False,
-            "CONFIG_BT_NIMBLE_HCI_EVT_BUF_SIZE": 70,
-            "CONFIG_BT_NIMBLE_ENABLE_CONN_REATTEMPT": False,
-            "CONFIG_USE_BLE_ONLY_FOR_COMMISSIONING": False,
-            "CONFIG_ESP_COEX_SW_COEXIST_ENABLE": True,
-            "CONFIG_USE_MINIMAL_MDNS": False,
-            "CONFIG_LWIP_IPV6_NUM_ADDRESSES": 8,
-            "CONFIG_ENABLE_ETHERNET_TELEMETRY": False,
-        }.items():
-            add_idf_sdkconfig_option(key, value)
-        await register_endpoints(var, config)
-        return
-    # has_connectivity determines whether the device should be commissioned over BLE or not.
-    has_connectivity = use_openthread or use_wifi  # or use_ethernet
-
-    # CONFIG_USE_MINIMAL_MDNS=n makes connectedhomeip use the espressif/mdns component.
-    add_idf_sdkconfig_option("CONFIG_USE_MINIMAL_MDNS", False)
-
-    # CONFIG_ENABLE_MATTER_OVER_THREAD is enabled by default and must explicitly be disabled when not needed.
-    add_idf_sdkconfig_option(
-        "CONFIG_ENABLE_MATTER_OVER_THREAD", use_openthread or not has_connectivity
+    # ESPHome owns the single STA and the provisioning AP. CHIP only uses the
+    # existing station and discovers commissioners over the LAN.
+    from esphome.components.esp32 import (
+        require_mbedtls_ecp, require_mbedtls_tls_server, require_mbedtls_tls_extras,
     )
-    if use_openthread:
-        # Prevent esp-matter from trying to initialize another openthread stack.
-        add_idf_sdkconfig_option("CONFIG_ESP_MATTER_ENABLE_OPENTHREAD", False)
-    if use_openthread or not has_connectivity:
-        add_idf_sdkconfig_option("CONFIG_LWIP_IPV6_NUM_ADDRESSES", 6)
-
-    if use_openthread or use_wifi:
-        # Force the Matter DNS-SD bridge object into the final link. ESP-IDF/PlatformIO may compile
-        # component sources that the static-link step still discards unless an exported symbol is referenced.
-        cg.add_build_flag("-Wl,-u,esphome_matter_link_dnssd")
-
-    add_idf_sdkconfig_option("CONFIG_ENABLE_WIFI_AP", False)
-    # CONFIG_ENABLE_WIFI_STATION is enabled by default and must explicitly be disabled when not needed.
-    add_idf_sdkconfig_option(
-        "CONFIG_ENABLE_WIFI_STATION", use_wifi or not has_connectivity
-    )
-    if use_wifi:
-        cg.add_build_flag(
-            "-Wl,--wrap=_ZN4chip11DeviceLayer23ConnectivityManagerImpl8InitWiFiEv"
-        )
-        cg.add_build_flag(
-            "-Wl,--wrap=_ZN4chip11DeviceLayer8Internal10ESP32Utils13InitWiFiStackEv"
-        )
-    if use_wifi or use_ethernet:
-        # lwIP must add the route to the thread network via the border router to its routing table.
-        add_idf_sdkconfig_option("CONFIG_LWIP_IPV6_ND6_ROUTE_INFO_OPTION_SUPPORT", True)
-
-    # Has nothing to do with telemetry... But this is how connectedhomeip names the option that enables ethernet.
-    add_idf_sdkconfig_option("CONFIG_ENABLE_ETHERNET_TELEMETRY", use_ethernet)
-
-    # CONFIG_ENABLE_CHIPOBLE is enabled by default and must explicitly be disabled when not needed.
-    add_idf_sdkconfig_option("CONFIG_ENABLE_CHIPOBLE", not has_connectivity)
-    if not has_connectivity:
-        # If no network is configured, commissioning over the network isn't possible and esphome-matter must fall
-        # back to BlueTooth (BLE) commissioning (the default for most matter devices). In this mode, the device can be
-        # commissioned as matter-over-thread or matter-over-wifi device depending on the hardware capabilities of the
-        # device. If the device supports both, it can be commissioned in either mode.
-
-        # TODO: only enable if device supports it
-        add_idf_sdkconfig_option("CONFIG_OPENTHREAD_ENABLED", True)
-        add_idf_sdkconfig_option("CONFIG_OPENTHREAD_CLI", False)
-        add_idf_sdkconfig_option("CONFIG_OPENTHREAD_CONSOLE_ENABLE", False)
-        add_idf_sdkconfig_option("CONFIG_OPENTHREAD_SRP_CLIENT", True)
-
-        # TODO: use CORE.data?
-        add_idf_sdkconfig_option("CONFIG_BT_ENABLED", True)
-        add_idf_sdkconfig_option("CONFIG_BT_BLUEDROID_ENABLED", False)
-        add_idf_sdkconfig_option("CONFIG_BT_NIMBLE_ENABLED", True)
-        add_idf_sdkconfig_option("CONFIG_BT_NIMBLE_ENABLE_CONN_REATTEMPT", False)
-        # TODO: set USE_BLE_ONLY_FOR_COMMISSIONING to false if other esphome components need it?
-        # TODO: stop api from restarting device in commissioning mode?
-
+    require_mbedtls_ecp()
+    require_mbedtls_tls_server()
+    require_mbedtls_tls_extras(("CONFIG_MBEDTLS_CCM_C", "CONFIG_MBEDTLS_ECDSA_DETERMINISTIC"))
+    for key, value in {
+        "CONFIG_CUSTOM_COMMISSIONABLE_DATA_PROVIDER": True,
+        "CONFIG_USE_MINIMAL_MDNS": False,
+        "CONFIG_CHIP_ENABLE_PAIRING_AUTOSTART": False,
+        "CONFIG_ENABLE_MATTER_OVER_THREAD": False,
+        "CONFIG_ESP_MATTER_ENABLE_OPENTHREAD": False,
+        "CONFIG_OPENTHREAD_ENABLED": False,
+        "CONFIG_ENABLE_CHIPOBLE": False,
+        "CONFIG_BT_ENABLED": False,
+        "CONFIG_ENABLE_WIFI_AP": False,
+        "CONFIG_ENABLE_WIFI_STATION": True,
+        "CONFIG_ENABLE_ETHERNET_TELEMETRY": False,
+        "CONFIG_LWIP_IPV6_NUM_ADDRESSES": 8,
+        "CONFIG_LWIP_IPV6_ND6_ROUTE_INFO_OPTION_SUPPORT": True,
+    }.items():
+        add_idf_sdkconfig_option(key, value)
+    cg.add_build_flag("-Wl,-u,esphome_matter_link_dnssd")
+    cg.add_build_flag("-Wl,--wrap=_ZN4chip11DeviceLayer23ConnectivityManagerImpl8InitWiFiEv")
+    cg.add_build_flag("-Wl,--wrap=_ZN4chip11DeviceLayer8Internal10ESP32Utils13InitWiFiStackEv")
     await register_endpoints(var, config)

@@ -8,13 +8,19 @@
 #include <vector>
 
 namespace esphome::appliance_auto {
-enum class Profile : uint8_t { UNKNOWN, TAI_AC, TAI_DEHUM, S21_AC, CN105_AC, X50_AC };
+// Append only. These numbers are persisted on already commissioned D17 boards.
+enum class Profile : uint8_t { UNKNOWN, TAI_AC, TAI_DEHUM, S21_AC, CN105_AC, X50_AC, MHI_AC, FUJITSU_AC, GREE_AC, MIDEA_AC };
+inline bool is_gree_midea(Profile p) { return p == Profile::GREE_AC || p == Profile::MIDEA_AC; }
 enum class Mode : uint8_t { OFF=0, AUTO=1, COOL=3, HEAT=4, FAN=7, DRY=8 };
 inline bool valid_mode(int m) { return m==0 || m==1 || m==3 || m==4 || m==7 || m==8; }
-inline bool is_ac(Profile p) { return p==Profile::TAI_AC || p==Profile::S21_AC || p==Profile::CN105_AC || p==Profile::X50_AC; }
+inline bool is_ac(Profile p) { return p==Profile::TAI_AC || p==Profile::S21_AC || p==Profile::CN105_AC || p==Profile::X50_AC || p==Profile::MHI_AC || p==Profile::FUJITSU_AC || is_gree_midea(p); }
 struct State {
   bool power{false}; Mode mode{Mode::OFF}; uint8_t speed{0};
   float target{NAN}, temperature{NAN};
+  Mode fu_mode{Mode::OFF};
+  Mode ac_mode{Mode::OFF}; // Last reported Gree/Midea mode, including standby.
+  bool fu_drying{}, fu_min_heat{};
+  float fu_outdoor{NAN};
   std::array<uint8_t,4> s21_raw{};
   bool cn_temp_b{false}, cn_wide_adjust{false};
   uint8_t x50_mode{2}, x50_vane{0};
@@ -56,7 +62,8 @@ inline bool tai_rebuild_state(Profile profile, State &s) {
   if(!s.value_valid[0] || s.values[0]>1) return false;
   s.power=s.values[0]!=0;
   if(profile==Profile::TAI_DEHUM) {
-    if(!s.value_valid[14] || s.values[14]>4 || (s.power && s.values[14]==0)) return false;
+    // SA 04: 0x0E=0 is automatic speed. Only 0x00 determines power.
+    if(!s.value_valid[14] || s.values[14]>4) return false;
     s.speed=static_cast<uint8_t>(s.values[14]);
     s.mode=Mode::OFF; s.target=NAN; s.temperature=NAN;
     return true;
@@ -82,7 +89,8 @@ inline bool tai_rebuild_state(Profile profile, State &s) {
 // Unknown/invalid core services reject the whole update. No failure mutates out,
 // including when previous and out alias the same State object.
 inline bool tai_update(const std::vector<uint8_t>& f, Profile profile,
-                       const State &previous, State &out) {
+                       const State &previous, State &out, bool *conflict=nullptr) {
+  if(conflict)*conflict=false;
   if (!tai_valid(f) || f[1]!=0 || f[2]!=8 || (f.size()-4)%3) return false;
   if(profile!=Profile::TAI_AC && profile!=Profile::TAI_DEHUM) return false;
   State s=previous;
@@ -93,6 +101,19 @@ inline bool tai_update(const std::vector<uint8_t>& f, Profile profile,
     seen[svc]=true;
     s.values[svc]=v==0xffff ? 0 : v;
     s.value_valid[svc]=v!=0xffff;
+  }
+  // Service 14 is a binary vane on AC, but fan speed on a dehumidifier.
+  // Only consider fields present together on this wire frame. A partial
+  // service update must not borrow evidence from a prior poll.
+  const bool ac_core=seen[0] && seen[1] && seen[2] && seen[3] && s.value_valid[0] &&
+      s.value_valid[1] && s.value_valid[2] && s.value_valid[3] && s.values[0]<=1 &&
+      s.values[1]<=4 && s.values[2]<=6 && s.values[3]>=10 && s.values[3]<40;
+  const bool dh_core=seen[0] && seen[14] && s.value_valid[0] && s.values[0]<=1 &&
+      s.value_valid[14] && s.values[14]<=4 &&
+      (s.values[14]>1 || (seen[3] && s.value_valid[3] && s.values[3]>40 && s.values[3]<=100));
+  if((profile==Profile::TAI_DEHUM && ac_core) || (profile==Profile::TAI_AC && dh_core)) {
+    if(conflict)*conflict=true;
+    return false;
   }
   if(!tai_rebuild_state(profile,s)) return false;
   out=s; return true;

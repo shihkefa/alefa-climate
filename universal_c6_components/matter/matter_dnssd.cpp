@@ -5,6 +5,8 @@
 #include "esphome/components/openthread/openthread.h"
 #endif // USE_OPENTHREAD
 #include "esphome/core/log.h"
+#include "esphome/core/application.h"
+#include <cstdio>
 
 #include <inet/IPAddress.h>
 #include <lib/dnssd/platform/Dnssd.h>
@@ -268,7 +270,12 @@ CHIP_ERROR ChipDnssdPublishService(const DnssdService *service,
   return chip_error;
 #endif // USE_OPENTHREAD
 #ifdef USE_WIFI
-  return EspDnssdPublishService(service, callback, context);
+  // EspDnssdPublishService sets the shared mDNS hostname. Keep the same
+  // MAC-suffixed name for Matter, the web portal and ESPHome discovery.
+  VerifyOrReturnError(service != nullptr, CHIP_ERROR_INVALID_ARGUMENT);
+  auto local_service = *service;
+  snprintf(local_service.mHostName, sizeof(local_service.mHostName), "%s", esphome::App.get_name().c_str());
+  return EspDnssdPublishService(&local_service, callback, context);
 #endif // USE_WIFI
 }
 

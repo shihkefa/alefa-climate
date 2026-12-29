@@ -19,3 +19,6 @@ secrets.yaml
 !releases/v*/alefa-universal.factory.bin
 !releases/v*/Alpha-Universal-C6-*-Matter.zip
 !releases/v*/validation/*.log
+!releases/v*/alefa-universal.app.bin
+!releases/v*/Alefa-D17-v*.zip
+/validation/

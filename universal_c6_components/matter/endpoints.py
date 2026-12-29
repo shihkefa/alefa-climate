@@ -563,7 +563,7 @@ class Endpoint:
                 "speed_config.speed_max = 3;",
                 "if (esp_matter::cluster::fan_control::feature::multi_speed::add(fan_cluster, &speed_config) != ESP_OK) return false;",
                 "if (esp_matter::cluster::fan_control::feature::fan_auto::add(fan_cluster) != ESP_OK) return false;",
-                "if (esphome::appliance_auto::global_appliance->profile() == esphome::appliance_auto::Profile::TAI_AC || esphome::appliance_auto::global_appliance->profile() == esphome::appliance_auto::Profile::CN105_AC || esphome::appliance_auto::global_appliance->profile() == esphome::appliance_auto::Profile::X50_AC) {",
+                "if (esphome::appliance_auto::global_appliance->profile() == esphome::appliance_auto::Profile::TAI_AC || esphome::appliance_auto::global_appliance->profile() == esphome::appliance_auto::Profile::CN105_AC || esphome::appliance_auto::global_appliance->profile() == esphome::appliance_auto::Profile::X50_AC || esphome::appliance_auto::global_appliance->profile() == esphome::appliance_auto::Profile::MHI_AC || esphome::appliance_auto::is_gree_midea(esphome::appliance_auto::global_appliance->profile()) || esphome::appliance_auto::global_appliance->fu_supports(14)) {",
                 "esp_matter::cluster::fan_control::feature::rocking::config_t rock_config{};",
                 "rock_config.rock_support = 2;",  # RockUpDown only
                 "if (esp_matter::cluster::fan_control::feature::rocking::add(fan_cluster, &rock_config) != ESP_OK) return false;",
@@ -649,7 +649,7 @@ class Endpoint:
                     # only supported rocking direction. RockUpDown is bit 1
                     # in the Matter RockBitmap, i.e. numeric value 0x02.
                     lines.extend((
-                        "if (esphome::appliance_auto::global_appliance->profile() == esphome::appliance_auto::Profile::TAI_AC || esphome::appliance_auto::global_appliance->profile() == esphome::appliance_auto::Profile::CN105_AC || esphome::appliance_auto::global_appliance->profile() == esphome::appliance_auto::Profile::X50_AC) {",
+                        "if (esphome::appliance_auto::global_appliance->profile() == esphome::appliance_auto::Profile::TAI_AC || esphome::appliance_auto::global_appliance->profile() == esphome::appliance_auto::Profile::CN105_AC || esphome::appliance_auto::global_appliance->profile() == esphome::appliance_auto::Profile::X50_AC || esphome::appliance_auto::global_appliance->profile() == esphome::appliance_auto::Profile::MHI_AC || esphome::appliance_auto::is_gree_midea(esphome::appliance_auto::global_appliance->profile()) || esphome::appliance_auto::global_appliance->fu_supports(14)) {",
                         "esp_matter::cluster::fan_control::feature::rocking::config_t rocking_config{};",
                         "rocking_config.rock_support = 2;",
                         f"if (esp_matter::cluster::fan_control::feature::rocking::add({cluster_var}, &rocking_config) != ESP_OK) return false;",

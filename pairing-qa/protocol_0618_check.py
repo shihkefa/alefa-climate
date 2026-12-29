@@ -113,7 +113,8 @@ int main() {
       status({{40,2000},{0,2}}),status({{40,2000},{1,5}}),status({{2,7}}),
       status({{3,9}}),status({{3,41}}),status({{128,1}})}) rejected(bad,Profile::TAI_AC,ac);
   rejected(status({{10,0},{14,5}}),Profile::TAI_DEHUM,dh);
-  rejected(status({{10,0},{14,0}}),Profile::TAI_DEHUM,dh);
+  CHECK(tai_update(status({{10,0},{14,0}}),Profile::TAI_DEHUM,dh,output));
+  CHECK(output.power && output.speed==0 && output.value_valid[14] && output.values[14]==0);
   CHECK(tai_update(status({{0,0},{14,0}}),Profile::TAI_DEHUM,dh,output)); CHECK(!output.power && output.speed==0);
   rejected(status({{10,0}}),Profile::UNKNOWN,dh);
   rejected(status({{40,2000}}),Profile::S21_AC,ac);

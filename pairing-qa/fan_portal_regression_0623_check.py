@@ -56,8 +56,10 @@ def check_html(components):
     html = (portal / "portal.html").read_bytes()
     parsed = Controls()
     parsed.feed(html.decode("utf-8"))
-    assert parsed.fans["ac-fan"] == [0, 1, 2, 3], "AC must offer Auto/Low/Medium/High"
-    assert parsed.fans["dh-fan"] == [1, 2, 3, 4], "Dehumidifier fan must not offer Auto/Off"
+    assert parsed.fans["ac-fan"] in ([0, 1, 2, 3],[0, 1, 2, 3, 4]), "AC fan modes"
+    assert parsed.fans["dh-fan"] == [0, 1, 2, 3, 4], "Dehumidifier needs Auto and four fixed speeds"
+    assert b"Number(b.dataset.fan)===0?sendControl('service',0,14)" in html
+    assert 'data-service="8">自動擺風'.encode() in html
     assert parsed.dh_modes == list(range(10)), "Dehumidifier automatic operating mode must remain"
     humidity = parsed.inputs["dh-humidity"]
     assert (humidity["min"], humidity["max"]) == ("40", "70"), "Humidity UI must match controller range"
@@ -72,7 +74,7 @@ def check_html(components):
 def check_endpoint_features(components):
     """Inspect both emitted-C++ lists without importing ESPHome's generator."""
     source = (components / "matter" / "endpoints.py").read_text(encoding="utf-8")
-    guard = "if (esphome::appliance_auto::global_appliance->profile() == esphome::appliance_auto::Profile::TAI_AC || esphome::appliance_auto::global_appliance->profile() == esphome::appliance_auto::Profile::CN105_AC || esphome::appliance_auto::global_appliance->profile() == esphome::appliance_auto::Profile::X50_AC) {"
+    guard = "if (esphome::appliance_auto::global_appliance->profile() == esphome::appliance_auto::Profile::TAI_AC || esphome::appliance_auto::global_appliance->profile() == esphome::appliance_auto::Profile::CN105_AC || esphome::appliance_auto::global_appliance->profile() == esphome::appliance_auto::Profile::X50_AC || esphome::appliance_auto::global_appliance->profile() == esphome::appliance_auto::Profile::MHI_AC || esphome::appliance_auto::is_gree_midea(esphome::appliance_auto::global_appliance->profile()) || esphome::appliance_auto::global_appliance->fu_supports(14)) {"
     checked = 0
     for node in ast.walk(ast.parse(source)):
         if not isinstance(node, (ast.List, ast.Tuple)):
@@ -92,7 +94,7 @@ def check_endpoint_features(components):
             assert index + 1 < len(statements) and statements[index + 1] == "}", "Rocking guard must enclose feature creation"
             checked += 1
     assert checked == 2, f"Expected both FanControl Rocking code paths, found {checked}"
-    print("PASS: both Matter Rocking feature paths allow TaiSEIA/CN105/X50A AC; S21 does not advertise unsupported swing")
+    print("PASS: both Matter Rocking feature paths allow TaiSEIA/CN105/X50A/MHI Gree/Midea and compatible Fujitsu AC; S21 does not advertise unsupported swing")
 
 
 def extract_method(source, name, class_name="ApplianceAuto"):
@@ -220,7 +222,7 @@ class Switch {
 namespace text_sensor {struct TextSensor {std::string state; void publish_state(const std::string &s){state=s;}};}
 namespace climate {
 enum ClimateMode {CLIMATE_MODE_OFF,CLIMATE_MODE_AUTO,CLIMATE_MODE_COOL,CLIMATE_MODE_HEAT,CLIMATE_MODE_FAN_ONLY,CLIMATE_MODE_DRY,CLIMATE_MODE_HEAT_COOL};
-enum ClimateFanMode {CLIMATE_FAN_AUTO,CLIMATE_FAN_LOW,CLIMATE_FAN_MEDIUM,CLIMATE_FAN_HIGH};
+enum ClimateFanMode {CLIMATE_FAN_AUTO,CLIMATE_FAN_LOW,CLIMATE_FAN_MEDIUM,CLIMATE_FAN_HIGH,CLIMATE_FAN_QUIET};
 enum ClimateSwingMode {CLIMATE_SWING_OFF,CLIMATE_SWING_VERTICAL,CLIMATE_SWING_HORIZONTAL,CLIMATE_SWING_BOTH};
 constexpr unsigned CLIMATE_SUPPORTS_CURRENT_TEMPERATURE=1;
 struct ClimateTraits {
@@ -278,6 +280,11 @@ class ApplianceAuto {
   bool allowed_{true}, waiting_{false};
   Purpose purpose_{Purpose::POLL};
   State state_;
+  fujitsu::Session fu_;
+  ac_uart::Session ac_bus_;
+  bool fu_supports(int id)const{return profile()==Profile::FUJITSU_AC && (stored_.fu_features & fujitsu::feature_bit(id));}
+  uint8_t mhi_bytes_{};
+  bool long_mhi() const {return mhi_bytes_==33;}
   StoredProfile stored_{}, detected_{};
   ServiceCapabilities capabilities_{};
   uint16_t last_vertical_level_{1}, last_horizontal_level_{3};
@@ -698,7 +705,7 @@ int main() {
   }
   dehum.commands_.clear(); dehum.request_fan(0); expect_off(dehum);
   service_range(dehum,1,0,9); service_range(dehum,3,40,70); service_range(dehum,4,0,15);
-  service_range(dehum,14,1,4);
+  service_range(dehum,14,0,4);
   for (int service:{8,19,20,22,24,41}) service_range(dehum,service,0,1);
   for (int service:{0,2,6,10,30,127,128}) reject(dehum,"service",service,0);
   reject(dehum,"target",-1,24); reject(dehum,"mode",-1,3);
@@ -842,6 +849,31 @@ int main() {
   {
     ApplianceAuto hub;init(hub,Profile::S21_AC);CHECK(hub.native_climate_.traits().swings.empty());
   }
+  for(Profile p:{Profile::GREE_AC,Profile::MIDEA_AC}) {
+    ApplianceAuto hub;init(hub,p);
+    hub.state_.value_valid[14]=hub.state_.value_valid[16]=1;
+    CHECK(hub.native_climate_.traits().swings.size()==4);
+    esphome::climate::ClimateCall call;call.mode=CLIMATE_MODE_DRY;call.swing=CLIMATE_SWING_BOTH;
+    call.fan=CLIMATE_FAN_AUTO;call.target=23.0f;
+    hub.native_climate_.control(call);
+    auto c=hub.ac_bus_.pending;
+    CHECK(c.power==1&&c.mode==8&&c.target==23&&c.fan==0&&c.vertical==1&&c.horizontal==1);
+    hub.ac_bus_.pending={};
+    hub.native_matter_.started=true;
+    hub.state_.values[14]=1;hub.state_.speed=0;
+    hub.publish_state_(hub.state_);
+    auto &server=esp_matter::data_model::provider::ac_server;
+    CHECK(server.mode==FC::FanModeEnum::kAuto&&server.rock.Has(FC::RockBitmap::kRockUpDown));
+    hub.matter_fan_mode(5);CHECK(hub.ac_bus_.pending.power==-1&&hub.ac_bus_.pending.fan==0);
+    hub.matter_vertical_swing(0);CHECK(hub.ac_bus_.pending.vertical==0);
+    hub.matter_fan_mode(0);CHECK(hub.ac_bus_.pending.power==0&&hub.ac_bus_.pending.fan==-1);
+    CHECK(!hub.portal_control("service",30,1));
+    hub.ac_bus_.pending={};hub.ac_bus_.g.short_poll=true;
+    hub.state_.ac_mode=p==Profile::GREE_AC?Mode::DRY:Mode::AUTO;
+    CHECK(!hub.portal_control("fan",-1,3)&&!hub.ac_bus_.pending.any());
+    CHECK(hub.portal_control("fan",-1,p==Profile::GREE_AC?1:0));
+  }
+  puts("PASS Gree/Midea: HA mode/target/Auto/both swings; Matter Rock, Auto and Off");
   puts("PASS: actual HA climate/switch, Matter and HTTP snapshot report consistent angle/flag swing; native climate controls both axes");
 
   // Beeper protocol values are inverted for AC 30 and DH 24 only. HTTP keeps
@@ -930,7 +962,20 @@ int main() {
     CHECK(dh_server.speed_setting.Value()==speed && dh_server.speed_current==speed);
     CHECK(dh_server.percent_current==speed*25);
   }
-  puts("PASS: actual Matter report keeps Auto nullable instead of reverting to Off; fixed speeds, swing and stale-report gate");
+  {
+    ApplianceAuto hub; init(hub,Profile::TAI_DEHUM,true); dh_server={};
+    State s=hub.state_; s.power=true; s.speed=0; s.values[14]=0; s.value_valid[14]=true;
+    hub.native_dh_fan_.speed=0;
+    hub.publish_state_(s);
+    CHECK(hub.native_dh_fan_.state && hub.native_dh_fan_.speed==1);
+    CHECK(hub.state_.power && hub.state_.speed==0 && hub.commands_.empty());
+    hub.report_matter_(hub.state_,hub.generation_.load(),24,24);
+    CHECK(dh_server.speed_setting.Value()>0 && dh_server.percent_current>0);
+    s.speed=3;s.values[14]=3;hub.publish_state_(s);
+    s.speed=0;s.values[14]=0;hub.publish_state_(s);
+    CHECK(hub.state_.speed==0 && hub.native_dh_fan_.state && hub.native_dh_fan_.speed==3);
+  }
+  puts("PASS: actual Matter report keeps AC Auto nullable, DH Auto powered, fixed speeds, swing and stale-report gate");
 
   // Exercise actual AutoFan traits/control and actual publish_state_ together.
   for (Profile profile:{Profile::TAI_AC,Profile::S21_AC,Profile::TAI_DEHUM}) {
@@ -1042,7 +1087,7 @@ int main() {
 def make_harness(components):
     root = components / "appliance_auto"
     source = (root / "appliance_auto.cpp").read_text(encoding="utf-8")
-    names = ["x50_control_mode_", "OnFanDriveStateChanged", "enqueue_", "request_fan", "request_power", "request_climate", "request_service", "request_swing", "matter_fan_mode", "matter_fan_percent", "matter_fan_speed", "matter_vertical_swing", "portal_control", "report_matter_", "publish_state_", "publish_service_entities_", "snapshot_"]
+    names = ["fujitsu_control_", "x50_control_mode_", "OnFanDriveStateChanged", "enqueue_", "request_fan", "request_power", "request_climate", "request_service", "request_swing", "matter_fan_mode", "matter_fan_percent", "matter_fan_speed", "matter_vertical_swing", "portal_control", "report_matter_", "publish_state_", "publish_service_entities_", "snapshot_"]
     if "ApplianceAuto::validate_portal_control_" in source:
         names.append("validate_portal_control_")
     methods = [extract_method(source, name) for name in names]
@@ -1069,7 +1114,23 @@ def make_harness(components):
         ("AutoFan", "control"), ("AutoClimate", "control"), ("AutoClimate", "traits"), ("AutoServiceSwitch", "write_state"))]
     cn = (root / "cn105_protocol.h").read_text().replace("#pragma once", "").replace('#include "protocol.h"', "")
     x50 = (root / "x50_protocol.h").read_text(encoding="utf-8").replace("#pragma once", "").replace('#include "protocol.h"', "")
-    return PREFIX + protocol + semantics + cn + x50 + SDK + stub + "\n\n".join(methods + entity_methods) + TESTS
+    spi = (root / "mhi_protocol.h").read_text(encoding="utf-8").replace("#pragma once","").replace('#include "protocol.h"', "")
+    spi += """
+namespace esphome::appliance_auto::mhi {
+Command queued;
+Sample injected;
+bool clock_present=false;
+void submit(Command c){queued.merge(c);}
+void passive(){}
+bool latest(Sample &s){s=injected;injected={};return s.bytes!=0;}
+bool clock_recent(uint32_t){return clock_present;}
+}
+"""
+    fu = (root / "fujitsu_protocol.h").read_text(encoding="utf-8").replace("#pragma once","").replace('#include "service_semantics.h"', "")
+    gm = ""
+    for name in ("gree_protocol.h", "midea_protocol.h", "ac_uart.h"):
+        gm += "\n" + re.sub(r'^#(?:pragma once|include ".*?")$', "", (root / name).read_text(encoding="utf8"), flags=re.M)
+    return PREFIX + protocol + semantics + cn + x50 + spi + fu + gm + SDK + stub + "\n\n".join(methods + entity_methods) + TESTS
 
 
 def main():

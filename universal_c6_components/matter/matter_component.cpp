@@ -5,9 +5,6 @@
 #ifdef USE_WIFI
 #include "esphome/components/wifi/wifi_component.h"
 #endif // USE_WIFI
-#ifdef USE_OPENTHREAD
-#include "esphome/components/openthread/openthread.h"
-#endif // USE_OPENTHREAD
 #include "esphome/core/application.h"
 #include "esphome/core/hal.h"
 #include "esphome/core/log.h"
@@ -15,9 +12,6 @@
 #include "matter_component.h"
 #include "commissioning_identity.h"
 #include "esphome/components/appliance_auto/appliance_auto.h"
-#ifdef USE_MATTER_BLE_THREAD
-#include <platform/ESP32/OpenthreadLauncher.h>
-#endif
 
 #include <algorithm>
 #include <cinttypes>
@@ -33,13 +27,7 @@
 
 #include <app/server/Server.h>
 #include <crypto/CHIPCryptoPAL.h>
-#if CHIP_DEVICE_CONFIG_ENABLE_THREAD
-#include <platform/ESP32/ThreadStackManagerImpl.h>
-#endif // CHIP_DEVICE_CONFIG_ENABLE_THREAD
 #include <lib/support/Base64.h>
-#ifdef USE_OPENTHREAD
-#include <openthread/ip6.h>
-#endif // USE_OPENTHREAD
 #include <setup_payload/ManualSetupPayloadGenerator.h>
 #include <setup_payload/QRCodeSetupPayloadGenerator.h>
 #include <setup_payload/SetupPayload.h>
@@ -214,10 +202,14 @@ static bool load_or_generate_commissioning_data(uint16_t &discriminator,
   using namespace esphome::matter::identity;
   g_commissioning_data_ready = false;
   FactoryIdentity d;
-  if (esp_efuse_mac_get_default(d.mac.data()) != ESP_OK) {
+  // ESP32-C6 returns an eight-byte EUI-64. Record v1 binds to its first
+  // six bytes. Keep this byte sequence for every previously issued QR.
+  std::array<uint8_t, 8> efuse_id{};
+  if (esp_efuse_mac_get_default(efuse_id.data()) != ESP_OK) {
     ESP_LOGE(TAG, "Cannot read board identity");
     return false;
   }
+  std::memcpy(d.mac.data(), efuse_id.data(), d.mac.size());
   const esp_err_t initialized = nvs_flash_init_partition(IDENTITY_PARTITION);
   if (initialized != ESP_OK) {
     ESP_LOGE(TAG, "Identity partition unavailable (%s); preserving existing data",
@@ -306,18 +298,12 @@ static void event_callback(const ChipDeviceEvent *event, intptr_t arg) {
     break;
   case chip::DeviceLayer::DeviceEventType::kCommissioningComplete:
     ESP_LOGI(TAG_EVENT, "Commissioning complete");
-    if (global_matter_component != nullptr)
-      global_matter_component->request_wifi_pause_();
     break;
   case chip::DeviceLayer::DeviceEventType::kFailSafeTimerExpired:
     ESP_LOGI(TAG_EVENT, "Commissioning failed, fail safe timer expired");
-    if (global_matter_component != nullptr)
-      global_matter_component->request_wifi_resume_();
     break;
   case chip::DeviceLayer::DeviceEventType::kCommissioningSessionStarted:
     ESP_LOGI(TAG_EVENT, "Commissioning session started");
-    if (global_matter_component != nullptr)
-      global_matter_component->request_wifi_pause_();
     break;
   case chip::DeviceLayer::DeviceEventType::kCommissioningSessionStopped:
     ESP_LOGI(TAG_EVENT, "Commissioning session stopped");
@@ -374,76 +360,9 @@ static void event_callback(const ChipDeviceEvent *event, intptr_t arg) {
     ESP_LOGV(TAG_EVENT, "WiFiConnectivityChange");
     break;
   case chip::DeviceLayer::DeviceEventType::
-      kThreadConnectivityChange: { // 0x8001
-    switch (event->ThreadConnectivityChange.Result) {
-    case chip::DeviceLayer::kConnectivity_Established:
-      ESP_LOGI(TAG_EVENT, "ThreadConnectivityChange: established");
-      break;
-    case chip::DeviceLayer::kConnectivity_Lost:
-      ESP_LOGW(TAG_EVENT, "ThreadConnectivityChange: lost");
-      break;
-    case chip::DeviceLayer::kConnectivity_NoChange:
-      ESP_LOGV(TAG_EVENT, "ThreadConnectivityChange: no_change");
-      break;
-    default:
-      ESP_LOGV(TAG_EVENT, "ThreadConnectivityChange: unknown (%d)",
-               static_cast<int>(event->ThreadConnectivityChange.Result));
-      break;
-    }
-    break;
-  }
-  case chip::DeviceLayer::DeviceEventType::
       kInternetConnectivityChange: // 0x8002
     ESP_LOGV(TAG_EVENT, "InternetConnectivityChange");
     break;
-  case chip::DeviceLayer::DeviceEventType::kThreadStateChange: { // 0x800B
-#ifdef USE_OPENTHREAD
-    const auto &thread_state = event->ThreadStateChange;
-    if (thread_state.RoleChanged) {
-      auto lock = esphome::openthread::InstanceLock::try_acquire(1000);
-      if (lock) {
-        const otDeviceRole role = otThreadGetDeviceRole(lock.get_instance());
-        ESP_LOGD(TAG_EVENT, "Thread role changed to %s",
-                 otThreadDeviceRoleToString(role));
-      } else {
-        ESP_LOGW(TAG_EVENT, "Thread role changed; unable to acquire instance");
-      }
-    }
-    if (thread_state.NetDataChanged)
-      ESP_LOGV(TAG_EVENT, "Thread network data changed");
-    if (thread_state.ChildNodesChanged)
-      ESP_LOGV(TAG_EVENT, "Thread child nodes changed");
-    if (thread_state.AddressChanged) {
-      ESP_LOGD(TAG_EVENT, "Thread address(es) changed");
-      auto lock = esphome::openthread::InstanceLock::try_acquire(1000);
-      if (lock) {
-        otInstance *instance = lock.get_instance();
-        for (const otNetifAddress *addr = otIp6GetUnicastAddresses(instance);
-             addr != nullptr; addr = addr->mNext) {
-          char address[OT_IP6_ADDRESS_STRING_SIZE];
-          otIp6AddressToString(&addr->mAddress, address, sizeof(address));
-          if (addr->mValid)
-            ESP_LOGD(TAG_EVENT, "  address %s/%u rloc=%s", address,
-                     static_cast<unsigned>(addr->mPrefixLength),
-                     YESNO(addr->mRloc));
-          else
-            ESP_LOGW(TAG_EVENT, "  [INVALID] address %s/%u rloc=%s", address,
-                     static_cast<unsigned>(addr->mPrefixLength),
-                     YESNO(addr->mRloc));
-        }
-      } else {
-        ESP_LOGW(TAG_EVENT,
-                 "ThreadStateChange: address list unavailable; failed to "
-                 "acquire OpenThread lock");
-      }
-    }
-    if (!thread_state.RoleChanged && !thread_state.AddressChanged &&
-        !thread_state.NetDataChanged && !thread_state.ChildNodesChanged)
-      ESP_LOGV(TAG_EVENT, "ThreadStateChange: flags=0x%08" PRIx32,
-               thread_state.OpenThread.Flags);
-#endif // USE_OPENTHREAD
-    break;
-  }
   case chip::DeviceLayer::DeviceEventType::kDnssdInitialized: // 0x8012
     ESP_LOGD(TAG_EVENT, "DnssdInitialized");
     break;
@@ -455,7 +374,7 @@ static void event_callback(const ChipDeviceEvent *event, intptr_t arg) {
 
 void MatterComponent::setup() {
   global_matter_component = this;
-  // Migrate before the first appliance handshake, including early BOOT reset.
+  // Migrate before the first appliance handshake, before any optional reset.
   uint16_t discriminator;
   uint32_t passcode;
   if (!load_or_generate_commissioning_data(discriminator, passcode)) {
@@ -468,6 +387,11 @@ void MatterComponent::setup() {
     ESP_LOGI(TAG, "Waiting for appliance identification before Matter commissioning");
     return;
   }
+  this->waiting_for_wifi_ = true;
+  ESP_LOGI(TAG, "Appliance identified; waiting for Wi-Fi STA before starting Matter");
+}
+
+void MatterComponent::start_on_network_() {
   this->generate_commissioning_codes_();
 
 #ifdef USE_TEXT_SENSOR
@@ -503,32 +427,7 @@ void MatterComponent::setup() {
     return;
   }
 
-#ifdef USE_OPENTHREAD
-  // ESPHome owns the OpenThread task/stack. connectedhomeip still needs its
-  // ThreadStackManager bound to that existing instance for Thread diagnostics
-  // and other Thread helpers.
-  if (chip::DeviceLayer::ThreadStackMgrImpl()._AttachToThreadStack() !=
-      CHIP_NO_ERROR) {
-    ESP_LOGE(TAG, "Failed to attach ESPHome OpenThread stack to "
-                  "connectedhomeip ThreadStackManager");
-    this->mark_failed();
-    return;
-  }
-#endif // USE_OPENTHREAD
 
-#ifdef USE_MATTER_BLE_THREAD
-  esp_openthread_platform_config_t thread_config = {
-      .radio_config = {.radio_mode = RADIO_MODE_NATIVE},
-      .host_config = {.host_connection_mode = HOST_CONNECTION_MODE_NONE},
-      .port_config = {.storage_partition_name = "nvs",
-                      .netif_queue_size = 10,
-                      .task_queue_size = 10},
-  };
-  if (set_openthread_platform_config(&thread_config) != ESP_OK) {
-    this->mark_failed();
-    return;
-  }
-#endif
 #ifdef CONFIG_CUSTOM_COMMISSIONABLE_DATA_PROVIDER
   // Must be installed before esp_matter::start().  Otherwise the QR code can
   // contain our per-device passcode while CHIP still verifies its default
@@ -550,88 +449,20 @@ void MatterComponent::setup() {
   replay_attribute_triggers(this);
   this->initialize_endpoint_mappings_();
   this->ready_.store(true);
-  auto snapshot_err = chip::DeviceLayer::PlatformMgr().ScheduleWork([](intptr_t arg) {
-    reinterpret_cast<MatterComponent *>(arg)->refresh_pairing_state();
-  }, reinterpret_cast<intptr_t>(this));
-  if (snapshot_err != CHIP_NO_ERROR)
-    ESP_LOGE(TAG, "Cannot refresh pairing state: %" CHIP_ERROR_FORMAT, snapshot_err.Format());
+  // Take a snapshot and only advertise if no retained fabric is present.
+  this->reopen_pairing();
 #ifdef USE_TEXT_SENSOR
   this->publish_fabric_sensors_();
 #endif
 }
 
 void MatterComponent::loop() {
-#ifdef USE_WIFI
-  // A saved Matter fabric also selects Thread-only operation after reboot,
-  // independently of whether the appliance UART is currently responding.
-  // Keep enforcing the policy if a delayed Wi-Fi setup operation enabled it.
-  if (this->pause_wifi_during_commissioning_ && this->commissioned()) {
-    this->wifi_pause_requested_.store(true);
-    this->apply_wifi_pause_();
-  }
-#endif // USE_WIFI
-}
-
-void MatterComponent::request_wifi_pause_() {
-#ifdef USE_WIFI
-  if (!this->pause_wifi_during_commissioning_)
-    return;
-  // Record the desired state immediately on the Matter task. A queued resume
-  // from a previous failed attempt must not interrupt a new PASE session.
-  this->wifi_pause_requested_.store(true);
-  if (this->wifi_paused_.load())
-    return;
-  if (this->wifi_pause_pending_.exchange(true))
-    return;
-  this->defer([this]() {
-    this->wifi_pause_pending_.store(false);
-    this->apply_wifi_pause_();
-  });
-#endif // USE_WIFI
-}
-
-void MatterComponent::request_wifi_resume_() {
-#ifdef USE_WIFI
-  // Only a failed, unpaired attempt restores setup access. Successful pairing
-  // keeps both AP and station Wi-Fi off until the physical factory reset.
-  if (this->commissioned())
-    return;
-  this->wifi_pause_requested_.store(false);
-  if (this->wifi_resume_pending_.exchange(true))
-    return;
-  this->defer([this]() {
-    this->wifi_resume_pending_.store(false);
-    this->apply_wifi_resume_();
-  });
-#endif // USE_WIFI
-}
-
-void MatterComponent::apply_wifi_pause_() {
-#ifdef USE_WIFI
-  if (!this->pause_wifi_during_commissioning_ || !this->wifi_pause_requested_.load())
-    return;
-  auto *wifi = wifi::global_wifi_component;
-  if (wifi == nullptr)
-    return;
-  const bool was_disabled = wifi->is_disabled();
-  if (!was_disabled)
-    wifi->disable();
-  const bool was_paused = this->wifi_paused_.exchange(true);
-  if (!was_paused || !was_disabled)
-    ESP_LOGI(TAG, "Wi-Fi disabled for Matter Thread commissioning/operation");
-#endif // USE_WIFI
-}
-
-void MatterComponent::apply_wifi_resume_() {
-#ifdef USE_WIFI
-  if (this->commissioned() || this->wifi_pause_requested_.load() || !this->wifi_paused_.load())
-    return;
-  auto *wifi = wifi::global_wifi_component;
-  if (wifi != nullptr)
-    wifi->enable();
-  this->wifi_paused_.store(false);
-  ESP_LOGI(TAG, "Wi-Fi resumed after unsuccessful Matter commissioning");
-#endif // USE_WIFI
+  if (!this->waiting_for_wifi_ || this->is_failed() || this->ready()) return;
+  auto *sta = wifi::global_wifi_component;
+  if (sta == nullptr || sta->is_disabled() || !sta->is_connected()) return;
+  this->waiting_for_wifi_ = false;
+  ESP_LOGI(TAG, "Starting Matter over Wi-Fi using the ESPHome station");
+  this->start_on_network_();
 }
 
 void MatterComponent::factory_reset() {
@@ -641,10 +472,9 @@ void MatterComponent::factory_reset() {
     ESP_LOGE(TAG, "Reset cancelled: cannot preserve board pairing identity");
     return;
   }
-  appliance_auto::global_appliance->clear_profile();
-#ifdef USE_MATTER_BLE_THREAD
+  // Web reset unlinks Matter fabrics only. The appliance has its own BOOT action.
   if (this->ready()) {
-  // SDK reset clears fabrics AND the runtime-provisioned Thread dataset.
+  // SDK reset clears commissioned fabrics. The separate identity is retained.
   auto reset_err = chip::DeviceLayer::PlatformMgr().ScheduleWork([](intptr_t) {
     auto err = esp_matter::factory_reset();
     if (err != ESP_OK) ESP_LOGE(TAG, "Matter reset failed: %s", esp_err_to_name(err));
@@ -653,7 +483,6 @@ void MatterComponent::factory_reset() {
     ESP_LOGE(TAG, "Cannot schedule Matter reset: %" CHIP_ERROR_FORMAT, reset_err.Format());
   return;
   }
-#endif
   ESP_LOGW(TAG, "Matter factory reset. Erasing fabric data and rebooting");
   for (const char *ns : {"chip-config", "chip-counters", "CHIP_KVS", "openthread"}) {
     nvs_handle_t h;
@@ -675,7 +504,7 @@ void MatterComponent::factory_reset_all() {
     ESP_LOGE(TAG, "Reset cancelled: cannot preserve board pairing identity");
     return;
   }
-  // Physical 10-second button action: also forget ESPHome Wi-Fi credentials.
+  // Legacy full reset API, deliberately unbound from BOOT and the portal.
   global_preferences->reset();
   this->factory_reset();
   // When Matter is already running, factory_reset() schedules the SDK erase
@@ -689,7 +518,9 @@ void MatterComponent::factory_reset_all() {
 
 void MatterComponent::refresh_pairing_state() {
   auto &server = chip::Server::GetInstance();
-  this->commissioned_.store(server.GetFabricTable().FabricCount() != 0);
+  const auto &fabrics = server.GetFabricTable();
+  const bool pending = fabrics.GetPendingNewFabricIndex() != chip::kUndefinedFabricIndex;
+  this->commissioned_.store(fabrics.FabricCount() > (pending ? 1U : 0U));
   this->pairing_open_.store(server.GetCommissioningWindowManager().IsCommissioningWindowOpen());
 }
 
@@ -701,7 +532,7 @@ void MatterComponent::reopen_pairing() {
     if (server.GetFabricTable().FabricCount() == 0 &&
         !server.GetCommissioningWindowManager().IsCommissioningWindowOpen()) {
       auto err = server.GetCommissioningWindowManager().OpenBasicCommissioningWindow(
-          chip::System::Clock::Seconds16(900), chip::CommissioningWindowAdvertisement::kAllSupported);
+          chip::System::Clock::Seconds32(900), chip::CommissioningWindowAdvertisement::kDnssdOnly);
       if (err != CHIP_NO_ERROR) ESP_LOGE(TAG, "Cannot reopen commissioning: %" CHIP_ERROR_FORMAT, err.Format());
     }
     self->refresh_pairing_state();
@@ -716,14 +547,7 @@ void MatterComponent::generate_commissioning_codes_() {
   payload.vendorID = CHIP_DEVICE_CONFIG_DEVICE_VENDOR_ID;
   payload.productID = CHIP_DEVICE_CONFIG_DEVICE_PRODUCT_ID;
   payload.commissioningFlow = chip::CommissioningFlow::kStandard;
-#if defined(USE_MATTER_BLE_THREAD)
-  payload.rendezvousInformation.SetValue(chip::RendezvousInformationFlag::kBLE);
-#elif defined(USE_OPENTHREAD) || defined(USE_WIFI) || defined(USE_ETHERNET)
-  payload.rendezvousInformation.SetValue(
-      chip::RendezvousInformationFlag::kOnNetwork);
-#else
-  payload.rendezvousInformation.SetValue(chip::RendezvousInformationFlag::kBLE);
-#endif // defined(USE_OPENTHREAD) || defined(USE_WIFI) || defined(USE_ETHERNET)
+  payload.rendezvousInformation.SetValue(chip::RendezvousInformationFlag::kOnNetwork);
   payload.discriminator.SetLongValue(this->discriminator_);
   payload.setUpPINCode = this->passcode_;
 
@@ -751,24 +575,11 @@ void MatterComponent::dump_config() {
   // pending. ESPHome still calls dump_config(), even with CONFIG logs disabled.
   // LockChipStack() requires the mutex created by the initialized CHIP stack.
   if (!this->ready()) {
-    ESP_LOGCONFIG(TAG, "  Waiting for appliance identification; Matter not started");
+    ESP_LOGCONFIG(TAG, "  Waiting for appliance identification or Wi-Fi; Matter not started");
     return;
   }
 
-  if (!this->qr_code_.empty()) {
-    ESP_LOGCONFIG(TAG, "  SetupQRCode: %s", this->qr_code_.c_str());
-    ESP_LOGCONFIG(
-        TAG,
-        "  QR URL: "
-        "https://project-chip.github.io/connectedhomeip/qrcode.html?data=%s",
-        this->qr_code_.c_str());
-  }
-  if (!this->manual_pairing_code_.empty()) {
-    ESP_LOGCONFIG(
-        TAG, "  Manual pairing code: %s",
-        format_manual_pairing_code(this->manual_pairing_code_).c_str());
-  }
-
+  // Never print board-specific onboarding data to serial logs.
   chip::DeviceLayer::PlatformMgr().LockChipStack();
   auto &server = chip::Server::GetInstance();
   ESP_LOGCONFIG(

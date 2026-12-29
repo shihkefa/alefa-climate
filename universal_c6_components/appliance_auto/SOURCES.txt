@@ -1,4 +1,43 @@
-Alpha Universal 0.6.23
+Alpha Universal 0.7.12
+
+D17 v0.7.12 LED policy: verified appliance and home station independent of AP.
+C6 factory EUI-64 read uses an eight-byte temporary, keeping the v1 record prefix.
+
+D17 v0.7.11 Fujitsu TFSXW1 transport
+Protocol reference used by the ESP32-C3:
+https://github.com/martinhladil/esphome_fujitsu_ac/tree/c0b3a533f5428bc1f10fb4cfb9fe1cd249ac9cbb
+9600 8N1 inverted TX and RX, direct Init1, Init2, capabilities, A/B polls,
+single-register writes followed by a read of the changed register group.
+D17 retains multi-brand detection, profile validation and its own entity mappings.
+See pairing-qa/check_martin_d17.py for the upstream test adapter.
+Historical reference only (v0.7.10):
+https://github.com/Benas09/FujitsuAC/tree/96b49164be257d8e00f5057dafdcf0797a0086f0
+
+D17 v0.7.9 dehumidifier automatic speed correction
+Supersedes the v0.7.8 mapping. SA 04 fan level 0x0E: 0 auto, 1..4 fixed.
+Keep service 0x08 (swing) and 0x00 (power) independent. The Hitachi mapping
+is a device reference, not confirmation for every manufacturer.
+https://github.com/tsunglung/taixia/blob/master/components/taixia/taixia.h#L103-L118
+https://github.com/qqaatw/LibJciHitachi/blob/master/JciHitachi/model.py#L397-L406
+https://github.com/qqaatw/LibJciHitachi/blob/master/JciHitachi/model.py#L600-L623
+
+D17 v0.7.8 Mijia DH fan control
+12G fan requests use TaiSEIA SA 04 AIR_FLOW_AUTO (08) and FAN_LEVEL
+(0E) per taixia.h. Fixed speed labels use the four-level D17 profile.
+Power, DRY mode, and the measured humidity display remain independent.
+
+D17 v0.7.7 Fujitsu TFSXW1 transport handling
+Keep the native 300 ms deadline. On plain UART use 900 ms per transaction
+and a 250 ms split-frame limit. Retry a lost live read twice before probing
+again. A lost write ACK leads to readback only, never a duplicate write.
+
+D17 v0.7.5 bench compatibility with TaiSEIA Lab (Fujitsu TFSXW1)
+https://github.com/shihkefa/taiseia-device-lab/tree/006bcc1
+Local extension for standard USB UART adapters. After three unanswered
+inverted INIT1 requests on an unbound bus, restart initialization at
+9600 8N1 without inversion. Require the same full register checks and
+two valid status samples. Reconnect only with the saved polarity.
+The plain mode is not a claim about the electrical interface of an AC.
 
 Daikin X50A (experimental, added 2026-11-03):
 https://github.com/maxmacstn/Daikin2MQTT
@@ -71,3 +110,50 @@ the ESPHome API or the local portal while Wi-Fi is active.
 S21: F1/G1 basic status, FC/GC optional model code, RH/SH optional temperature,
 D1 power/mode/temperature/fan. Does not implement P1/P2, S403 without S21 support,
 X50A-only protocols, swing/presets, or optional feature negotiation.
+
+Mitsubishi Heavy Industries CNS SPI, experimental v0.6.26
+Reference wall and ceiling configurations:
+https://github.com/xangin/mhi-ac-ctrl-esp32-c3
+SPI mode, RMT internal CS, frame signatures, checksums and commands:
+https://github.com/hberntsen/mhi-ac-ctrl-esp32/tree/master/esphome/components/MhiAcCtrl
+See MHI-LICENSE (MIT). Additional field reference:
+https://github.com/absalom-muc/MHI-AC-Trace/blob/main/SPI.md
+Length probing is local experimental logic. Neither the equipment form factor
+nor physical louver support can be established by frame length alone.
+Fujitsu General UTY-TFSXW1-compatible UART, D17 v0.7.1
+https://github.com/Benas09/FujitsuAC/tree/96b49164be257d8e00f5057dafdcf0797a0086f0
+MIT, Copyright (c) 2025 Benas Ragauskas. See FUJITSU-LICENSE.
+References: Uart.cpp, IMqttBridge.h, Buffer.cpp, TFSXW1Controller.cpp/.h,
+TFSXW1Bridge.cpp and DummyUnit.cpp. Local ESPHome transport and register
+codec only. No MQTT, credentials, remote update client or upstream binaries.
+
+
+Gree indoor module, D17 v0.7.2
+https://github.com/maxrd/esphome_gree_ac/tree/91f280231ff3fdc2eeb0f59857254aee8e24ad82/components/sinclair_ac
+Gree/Sinclair by maxrd, piotrva and contributors (GPL v3, see LICENSE).
+Frame length, no-update flag, update marker, swing and temperature codes.
+Alternate length and packet observations:
+https://github.com/bekmansurov/gree-hvac-protocol
+https://github.com/bekmansurov/esphome_gree_hvac/tree/main/components/gree
+User-shared UART traces for regression testing:
+https://github.com/piotrva/esphome_gree_ac/issues/2#issuecomment-3016198954
+https://github.com/piotrva/esphome_gree_ac/issues/3#issuecomment-2108795867
+The D17 codec and nonblocking scheduler do not import the upstream YAML or
+create a second climate device. No inference of a persistent beeper control.
+
+Midea indoor module, D17 v0.7.2
+https://github.com/dudanov/MideaUART/tree/eeea6c3e9b4474f067054592b435be1c4e466815
+MideaUART 1.1.9, Sergey Dudanov (MIT per library.json). Frame, FrameData,
+StatusData and AirConditioner are references for an independent wire codec.
+Additional field descriptions and captured UART frames:
+https://github.com/mill1000/midea-msmart/blob/main/msmart/device/AC/command.py
+https://github.com/esphome/esphome/issues/16601
+https://github.com/dudanov/MideaUART/issues/8
+https://github.com/esphome/issues/issues/3355
+https://github.com/esphome/issues/issues/2528
+https://github.com/esphome/issues/issues/2152
+https://esphome.io/components/climate/midea/
+This implementation uses normal AC sync and a validated C0 status reply.
+No PortaSplit, model-specific capability negotiation, LAN protocol, power
+metering or persistent beeper entity. All appliance changes require hardware
+verification. Samples do not constitute manufacturer endorsement.
