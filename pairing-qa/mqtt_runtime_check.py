@@ -22,7 +22,7 @@ def main():
         parser.error("Pass the host g++ path with --compiler")
     # MinGW needs companion tools and runtime DLLs on the executable path.
     os.environ["PATH"] = str(Path(compiler).resolve().parent) + os.pathsep + os.environ["PATH"]
-    with tempfile.TemporaryDirectory(prefix="d17-mqtt-") as directory:
+    with tempfile.TemporaryDirectory(prefix="afw01-mqtt-") as directory:
         temp = Path(directory)
         # Production mqtt_bridge.cpp is included unchanged. The host runner
         # supplies the SDK declarations in place of the target-only headers.

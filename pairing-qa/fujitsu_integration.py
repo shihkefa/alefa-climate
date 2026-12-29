@@ -210,7 +210,7 @@ void recovery(const ApplianceAuto &first){
   std::puts("PASS Fujitsu recovery: ACK loss, discrepant readback, missed verification, reversal, five misses, immediate Init1, pending action after CAP, stale action discarded");
 }
 void export_trace(const ApplianceAuto &h){
-  if(const auto *path=std::getenv("D17_FUJITSU_TRACE")){
+  if(const auto *path=std::getenv("AFW01_FUJITSU_TRACE")){
     std::ofstream out(path);CHECK(out.good());
     out<<"[";bool first=true;
     for(const auto &wire:h.output){

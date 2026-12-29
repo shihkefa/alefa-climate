@@ -1,4 +1,4 @@
-"""One-session MQTT 3.1.1 broker fixture for the D17 host harness.
+"""One-session MQTT 3.1.1 broker fixture for the AFW01 host harness.
 
 Run with python -B mqtt_loopback.py PATH_TO_HARNESS. The harness receives a
 single ephemeral port number. No appliance, remote broker or real account

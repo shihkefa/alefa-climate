@@ -87,7 +87,7 @@ int nvs_commit(nvs_handle_t h) {
 }
 void nvs_close(nvs_handle_t h){assert(h==12);++nv.closed;}
 namespace esphome::appliance_auto::mhi {void silence(){++nv.silenced;queued={};}}
-// No GPIO takeover or manual wake stage. Require the D17 terminal pinout
+// No GPIO takeover or manual wake stage. Require the AFW01 terminal pinout
 // when handing the pins back from the passive MHI detector to UART.
 int uart_inverted=0,pin_assignments=0;
 int uart_set_pin(int port,int tx,int rx,int rts,int cts){
@@ -288,6 +288,22 @@ int main() {
     now_ms+=310;legacy.loop();CHECK(!legacy.output.empty());
     std::puts("PASS MHI detection, UART fallback, mismatch, portal, Mijia, Matter, offline, reconnect");
   }
+ for(int entry:{0,1,2,3})for(int level:{1,2,3}){
+    ApplianceAuto h;beep_ready(h,Profile::TAI_AC);
+    h.native_matter_.started=true;h.beeper_armed_=false;
+    h.state_.speed=0;h.state_.values[2]=0;h.publish_state_(h.state_);
+    CHECK(h.state_.power && h.commands_.empty() && h.output.empty());
+    if(entry==0)h.matter_fan_percent(level*100/3);
+    if(entry==1)h.matter_fan_speed(level);
+    if(entry==2)h.matter_fan_mode(level);
+    if(entry==3)h.OnFanDriveStateChanged({static_cast<FC::FanModeEnum>(level),chip::app::DataModel::MakeNullable<uint8_t>(level)});
+    // The simulated handshake does not issue a probe. Keep its clock monotonic.
+    h.next_ms_=now_ms;h.loop();
+    CHECK(h.waiting_ && h.output.size()==1 && h.output[0]==tai_request(1,0x82,level+1));
+    CHECK(h.commands_.size()==1 && h.commands_.front()==tai_request(1,0x80,1));
+    CHECK(h.state_.speed==0 && h.state_.power && h.state_.target==24);
+ }
+ puts("PASS: Auto -> manual via Matter percent, speed, mode and delegate sends TaiSEIA fan, no off, waits for readback");
  beeper_workflow_checks();
  x50_workflow();
   {

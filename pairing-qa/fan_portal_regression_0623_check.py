@@ -298,6 +298,8 @@ class ApplianceAuto {
   std::vector<uint8_t> request_;
   float cool_target_{24}, heat_target_{24}, last_target_{NAN};
   bool reporting_{false}, wire_x50_{false}, wire_cn105_{false}, wire_s21_{false}, target_dirty_{false}, last_target_heating_{false};
+  uint8_t matter_ac_last_level_{1};
+  std::atomic<bool> apple_fan_compat_{true};
   int pending_mode_{-1};
   std::atomic<int> pending_fan_{-1};
   std::atomic<int> pending_swing_{-1};
@@ -863,6 +865,9 @@ int main() {
     hub.state_.values[14]=1;hub.state_.speed=0;
     hub.publish_state_(hub.state_);
     auto &server=esp_matter::data_model::provider::ac_server;
+    CHECK(server.mode==FC::FanModeEnum::kLow && server.rock.Has(FC::RockBitmap::kRockUpDown));
+    hub.apple_fan_compat_.store(false);
+    hub.publish_state_(hub.state_);
     CHECK(server.mode==FC::FanModeEnum::kAuto&&server.rock.Has(FC::RockBitmap::kRockUpDown));
     hub.matter_fan_mode(5);CHECK(hub.ac_bus_.pending.power==-1&&hub.ac_bus_.pending.fan==0);
     hub.matter_vertical_swing(0);CHECK(hub.ac_bus_.pending.vertical==0);
@@ -933,11 +938,12 @@ int main() {
   for (Profile profile:{Profile::TAI_AC,Profile::S21_AC}) {
     for (bool power:{false,true}) {
       ApplianceAuto hub; init(hub,profile,power); hub.state_.speed=0; ac_server={};
+      hub.apple_fan_compat_.store(false);
       hub.report_matter_(hub.state_,hub.generation_.load(),24,24);
       CHECK(ac_server.mode==(power ? FCMode::kAuto : FCMode::kOff));
       CHECK(ac_server.speed_setting.IsNull()==power);
       CHECK(ac_server.speed_writes==(power ? 0 : 1));
-      CHECK(ac_server.speed_current==0 && !hub.reporting_);
+      CHECK(ac_server.speed_current==(power?1:0) && ac_server.percent_current==(power?33:0) && !hub.reporting_);
     }
     for (int raw_speed:{1,2,3,4,5}) {
       ApplianceAuto hub; init(hub,profile); hub.state_.speed=raw_speed;
@@ -945,7 +951,7 @@ int main() {
       hub.report_matter_(hub.state_,hub.generation_.load(),24,24);
       const int speed=raw_speed<=2 ? 1 : raw_speed==3 ? 2 : 3;
       CHECK(int(ac_server.mode)==speed && ac_server.speed_setting.Value()==speed);
-      CHECK(ac_server.speed_current==speed);
+      CHECK(ac_server.speed_current==speed && ac_server.percent_current==speed*100/3);
       CHECK(ac_server.rock.Has(chip::app::Clusters::FanControl::RockBitmap::kRockUpDown));
     }
     ApplianceAuto hub; init(hub,profile); ac_server={};
@@ -956,6 +962,39 @@ int main() {
     hub.pending_fan_.store(-1); hub.pending_swing_.store(1);
     hub.report_matter_(hub.state_,hub.generation_.load(),24,24); CHECK(ac_server.mode_writes==0);
   }
+  for (auto profile:{Profile::TAI_AC,Profile::S21_AC,Profile::CN105_AC,Profile::X50_AC,
+                    Profile::MHI_AC,Profile::FUJITSU_AC,Profile::GREE_AC,Profile::MIDEA_AC}) {
+    ApplianceAuto hub; init(hub,profile); ac_server={};
+    CHECK(hub.apple_fan_compat_.load());
+    hub.native_matter_.started=true;
+    auto report=[&](bool on,int raw) {
+      State sample=hub.state_; sample.power=on; sample.speed=raw;
+      hub.publish_state_(sample);
+      CHECK(hub.state_.speed==raw && hub.state_.power==on && hub.commands_.empty());
+      CHECK(!hub.reporting_ && hub.pending_fan_.load()==-1);
+      if(!raw) CHECK(hub.native_climate_.fan_mode==CLIMATE_FAN_AUTO);
+    };
+    report(true,0);
+    CHECK(ac_server.mode==FCMode::kLow && ac_server.speed_setting.Value()==1 && ac_server.percent_current==33);
+    for(int level:{3,2,1}) {
+      report(true,level+1);
+      // A stale report must not replace the last confirmed running level.
+      State stale=hub.state_;stale.speed=level==1?4:1;
+      hub.report_matter_(stale,hub.generation_.load()+1,24,24);
+      for(bool compat:{true,false,true}) {
+        hub.apple_fan_compat_.store(compat);
+        report(true,0);report(true,0);
+        CHECK(ac_server.speed_current==level && ac_server.percent_current==level*100/3);
+        CHECK(ac_server.speed_setting.IsNull()==!compat);
+        CHECK(ac_server.mode==(compat?static_cast<FCMode>(level):FCMode::kAuto));
+        if(compat)CHECK(ac_server.speed_setting.Value()==level);
+        report(false,0);
+        CHECK(ac_server.mode==FCMode::kOff && !ac_server.speed_current && !ac_server.percent_current);
+        CHECK(!ac_server.speed_setting.IsNull() && !ac_server.speed_setting.Value());
+      }
+    }
+  }
+  puts("PASS: 8 AC profiles preserve appliance Auto, Apple slider and native Auto, previous nonzero levels, Off and stale reports");
   for (int speed=0;speed<=4;speed++) {
     ApplianceAuto hub; init(hub,Profile::TAI_DEHUM,speed!=0); hub.state_.speed=speed; dh_server={};
     hub.report_matter_(hub.state_,hub.generation_.load(),24,24);

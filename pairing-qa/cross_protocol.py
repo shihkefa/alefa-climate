@@ -1,4 +1,4 @@
-"""Replay the independent lab fixtures through D17 production handshake methods."""
+"""Replay the independent lab fixtures through AFW01 production handshake methods."""
 from pathlib import Path
 import json
 def wire(data):

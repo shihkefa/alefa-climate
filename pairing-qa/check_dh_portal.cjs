@@ -71,6 +71,10 @@ script.runInNewContext({
     else {
       const form=Object.fromEntries(opts.body);
       calls.push({path,method:opts.method,form});
+      if(path==='/control'&&form.command==='apple_fan_compat'){
+        if(rejectSave)return {ok:false,status:500,text:async()=>'Save failed',json:async()=>({ok:false})};
+        state.apple_fan_compat=result.apple_fan_compat=form.value==='1';
+      }
       if(path==='/control'&&form.command==='mijia_humidity'){
         if(rejectSave)return {ok:false,status:500,text:async()=>'Save failed',json:async()=>({ok:false})};
         state.mijia_humidity=form.value==='1';
@@ -103,6 +107,7 @@ async function flip(on,fail=false){
 (async()=>{
   await tick();
   assert(!$('device-control').hidden&&!$('dh-controls').hidden&&$('ac-controls').hidden);
+  assert($('apple-fan-row').hidden && $('apple-fan').disabled);
   assert(active(swing)&&rh.checked);
   assert.deepEqual(selected(),[1]);
   for(const speed of [0,1,2,3,4]){
@@ -131,5 +136,20 @@ async function flip(on,fail=false){
   await poll();
   assert(!$('device-control').hidden&&$('dh-controls').hidden&&!$('ac-controls').hidden);
   assert.equal(calls.length,0);
+  assert($('apple-fan-row').hidden && $('apple-fan').disabled);
+  state.apple_fan_compat=true;state.appliance.speed=0;await poll();
+  const apple=$('apple-fan');
+  assert(!$('apple-fan-row').hidden && !apple.disabled && apple.checked);
+  for(const [wanted,fail] of [[false,true],[false,false],[true,true],[true,false]]){
+    const before=structuredClone(state.appliance);const saved=state.apple_fan_compat;
+    rejectSave=fail;apple.checked=wanted;await apple.onchange();
+    expectPost('apple_fan_compat',wanted?1:0);
+    assert.equal(apple.checked,fail?saved:wanted);assert(!apple.disabled);
+    await poll();assert.equal(apple.checked,state.apple_fan_compat);
+    assert.deepEqual(state.appliance,before);
+  }
+  state.appliance=dh;await poll();
+  assert($('apple-fan-row').hidden&&apple.disabled);
+  console.log('PASS: Apple Home slider option only for connected AC, persistence readback, POST, failed save rollback and no appliance writes');
   console.log('PASS: DH Auto via 14=0, fixed fan 1-4, independent swing 8, read-only services, Mi Home humidity POST, rollback and AC visibility');
 })().catch(e=>{console.error(e);process.exitCode=1});

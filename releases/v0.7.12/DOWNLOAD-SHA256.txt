@@ -1,4 +1,0 @@
-097d7a884efea7fec29a7bbd8d99d50f652277d930cd8614b6a5fa59f0cecf08  Alefa-D17-v0.7.12.zip
-7e13e645a7962cc4bfe9d04ee321fd48917f552a43946a2517e6fb5475d8c793  alefa-universal.factory.bin
-0f9e8c446fc9c9273250b010b389ad48babed7df8ae968f66ff9d82d2182bde3  alefa-universal.app.bin
-af70c651877052002f65c13c113779a6aa867c41ecaa7ec472f58d65769f9426  Alpha-D17-Wiring-R4-zh-TW.pdf

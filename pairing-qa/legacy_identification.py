@@ -1,4 +1,4 @@
-"""D17 cross-protocol UART regressions for uart_workflow_0623_check.py.
+"""AFW01 cross-protocol UART regressions for uart_workflow_0623_check.py.
 
 The harness exercises extracted production methods. All indoor responses here
 are synthetic, including the conflicting TaiSEIA snapshots. No serial I/O.

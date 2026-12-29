@@ -1,6 +1,16 @@
-# D17 v0.7.12 驗證與實機驗收
+# AFW01 v0.7.13 驗證與實機驗收
 
-以下指令以[完整 ZIP](releases/v0.7.12/Alefa-D17-v0.7.12.zip?raw=true) 解壓後的目錄為準。若從 Git 下載原始碼，可在倉庫根目錄執行 `python -B pairing-qa/run_d17_0712.py --out validation`。驗證映像及雜湊時請使用完整 ZIP。
+以下指令以[韌體與原始碼 ZIP](releases/v0.7.13/AFW01-v0.7.13.zip?raw=true) 解壓後的目錄為準。若從 Git 下載原始碼，可在倉庫根目錄執行 `python -B pairing-qa/run_afw01_0713.py --out validation`。驗證映像及雜湊時請使用 ZIP。
+
+## 空調 Matter 自動風速驗收
+
+- [ ] 在允許手動調風速的冷氣模式，設定自動，確認控制頁仍顯示自動，Matter 未顯示 0% 或關機。
+- [ ] 相容開啟時，分別從低、中、高切回自動，確認 Apple 家庭滑桿可用，切換到另一檔再調回原檔。核對控制頁或模擬器讀回的風速，電源、運轉模式、目標溫度及擺風都應保留。
+- [ ] 確認中速回報 66%，輸入 66% 仍是中速。若平台只提供檔位選單，使用低、中、高測試。
+- [ ] 測試關機後顯示 0%。美的自動模式和格力短封包除濕模式請另外依機型限制驗收。
+- [ ] 分別記錄測試平台、App 版本、機型、風速滑桿及檔位選單的可用情況。主機回歸測試不能驗證手機顯示或實機風量。
+
+- [ ] 從空調控制頁關閉「Apple 家庭風速相容」，確認下一次回報恢復原生 Auto。重啟驗證設定持久化。再次開啟時，檢查家電仍在自動調速且沒有因切換選項收到調速命令。
 
 ## RGB 與身分驗證
 
@@ -8,9 +18,9 @@
 
 ## 富士通通訊驗證範圍
 
-- 以介面轉接程式讓 D17 的封包函式執行 C3 參考專案未修改的 test_protocol.cpp。比對封包不等於實體電氣驗證。
-- D17 測試涵蓋初始化、能力讀取、狀態輪詢、連續寫入與回讀、異常回覆、逾時重連，以及不同品牌間的誤判防護。
-- 透過 TaiSEIA Lab v1.5.6 的 CH340 編解碼及富士通引擎離線重播 40 筆 D17 測試請求，含 18 筆單項寫入及 14 筆回讀。
+- 以介面轉接程式讓 AFW01 的封包函式執行 C3 參考專案未修改的 test_protocol.cpp。比對封包不等於實體電氣驗證。
+- AFW01 測試涵蓋初始化、能力讀取、狀態輪詢、連續寫入與回讀、異常回覆、逾時重連，以及不同品牌間的誤判防護。
+- 透過 TaiSEIA Lab v1.5.6 的 CH340 編解碼及富士通引擎離線重播 40 筆 AFW01 測試請求，含 18 筆單項寫入及 14 筆回讀。
 - 下列清單供逐台實機驗收。模擬器與電腦端測試無法確認所有實機的電氣介面、支援功能或連續運轉狀況。
 
 ## 電腦端重現方式
@@ -18,7 +28,7 @@
 解壓縮後，請在有 `README.md` 的目錄執行。先用 Python 3.10 以上檢查檔案、韌體及分區，不需連接開發板。
 
 ```text
-python -B source/pairing-qa/preflash_images_0712.py . --extracted
+python -B source/pairing-qa/preflash_images_0713.py . --extracted
 ```
 
 - 核對 `SHA256SUMS.txt`、`build-info.json`、映像格式、晶片及分區。若出現錯誤，先重新取得完整壓縮檔再檢查。
@@ -28,16 +38,16 @@ python -B source/pairing-qa/preflash_images_0712.py . --extracted
 安裝支援 C++17 的 g++、Node.js 和 Python 後，可執行下列電腦端回歸測試。第一行只跑與本次變動直接相關的項目，第二行執行整套檢查，兩者擇一即可。
 
 ```text
-python -B source/pairing-qa/run_d17_0712.py --only uart fujitsu_check check_fujitsu_portal
-python -B source/pairing-qa/run_d17_0712.py
+python -B source/pairing-qa/run_afw01_0713.py --only fan uart check_dh_portal
+python -B source/pairing-qa/run_afw01_0713.py
 ```
 
 測試輸出預設存放於 `validation/`。若出現 `FAIL`，先看對應的 `.log`。這組測試使用電腦端模擬的裝置狀態、瀏覽器環境、時鐘與本機 MQTT 回送，無須開啟序列埠。真實射頻、TLS 憑證鏈、Flash 寫入、家電反應及第三方平台仍須分別驗收。
 
-另備 [C3 參考專案](https://github.com/martinhladil/esphome_fujitsu_ac/tree/c0b3a533f5428bc1f10fb4cfb9fe1cd249ac9cbb) 和 TaiSEIA Lab v1.5.6 時，可執行下列測試。請換成實際目錄。若在執行 uart 測試前將環境變數 D17_FUJITSU_TRACE 設為可寫的 JSON 絕對路徑，可把該檔案接在 dist 後作為第二個參數，重播 D17 的完整測試序列。
+另備 [C3 參考專案](https://github.com/martinhladil/esphome_fujitsu_ac/tree/c0b3a533f5428bc1f10fb4cfb9fe1cd249ac9cbb) 和 TaiSEIA Lab v1.5.6 時，可執行下列測試。請換成實際目錄。若在執行 uart 測試前將環境變數 AFW01_FUJITSU_TRACE 設為可寫的 JSON 絕對路徑，可把該檔案接在 dist 後作為第二個參數，重播 AFW01 的完整測試序列。
 
 ```text
-python -B source/pairing-qa/check_martin_d17.py path/to/esphome_fujitsu_ac source
+python -B source/pairing-qa/check_martin_afw01.py path/to/esphome_fujitsu_ac source
 node source/pairing-qa/fujitsu_inverted_replay.mjs path/to/taiseia-device-lab/dist
 ```
 
@@ -45,7 +55,7 @@ node source/pairing-qa/fujitsu_inverted_replay.mjs path/to/taiseia-device-lab/di
 
 - [ ] 紀錄板號、升級前版本、機型與接口。原板另行私下核對原配對身分，避免將配對資訊放入紀錄。先停用可能自動開關機的排程。
 - [ ] 斷開家電電源，拔掉整條家電線束後，才接 C6 USB-C。依 [燒錄表](README.md) 選擇一個映像與正確位址，不執行整片清除。接回家電前先拔 USB。
-- [ ] 使用同分區已配網的測試板驗證保留資料更新。核對版本 `0.7.12`、原 Wi-Fi、家電識別與原 Matter 平台連線。原有的 MQTT 設定應予保留。
+- [ ] 使用同分區已配網的測試板驗證保留資料更新。核對版本 `0.7.13`、原 Wi-Fi、家電識別與原 Matter 平台連線。原有的 MQTT 設定應予保留。
 - [ ] 另用新板確認無配網資料時會直接開啟熱點。未接家電應能設定 Wi-Fi 和 MQTT，家電尚未辨識時不亮綠燈。
 
 ## 富士通

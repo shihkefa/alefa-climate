@@ -13,12 +13,12 @@
 .mi-rh{display:flex;align-items:center;gap:18px;grid-column:1/-1;padding:16px;background:linear-gradient(115deg,#f1f7ff,#fbfdff)}
 .mi-rh label{flex:1;cursor:pointer;color:var(--ink);font-size:14px;font-weight:650;line-height:1.5}
 .mi-rh small{display:block;margin-top:4px;font-size:12px;font-weight:400;line-height:1.6;color:var(--muted)}
-.mi-rh #dh-mijia-rh{appearance:none;-webkit-appearance:none;flex:0 0 46px;width:46px;height:26px;min-height:0;cursor:pointer;border-radius:16px;padding:3px;background:#8499b0;border:0;margin:0;transition:background .16s}
-#dh-mijia-rh:before{content:'';display:block;border-radius:50%;width:20px;height:20px;background:white;box-shadow:0 1px 3px #19395545;transition:transform .16s}
-.mi-rh #dh-mijia-rh:checked{background:var(--blue)}
-#dh-mijia-rh:checked:before{transform:translateX(20px)}
-#dh-mijia-rh:disabled{opacity:.55;cursor:wait}
-#dh-mijia-rh:focus-visible{outline:3px solid #92baf4;outline-offset:3px}
+.mi-rh input[role=switch]{appearance:none;-webkit-appearance:none;flex:0 0 46px;width:46px;height:26px;min-height:0;cursor:pointer;border-radius:16px;padding:3px;background:#8499b0;border:0;margin:0;transition:background .16s}
+input[role=switch]:before{content:'';display:block;border-radius:50%;width:20px;height:20px;background:white;box-shadow:0 1px 3px #19395545;transition:transform .16s}
+.mi-rh input[role=switch]:checked{background:var(--blue)}
+input[role=switch]:checked:before{transform:translateX(20px)}
+input[role=switch]:disabled{opacity:.55;cursor:wait}
+input[role=switch]:focus-visible{outline:3px solid #92baf4;outline-offset:3px}
 </style>
 </head>
 <body>
@@ -41,6 +41,10 @@
 <div class="control-item" id="fu-outdoor" hidden><span class="control-label">室外溫度 <span class="control-value" id="fu-outdoor-value">—</span></span><p class="environment-note">由富士通空調回報。</p></div>
 <div class="control-item"><span class="control-label">風速</span><div class="control-buttons"><span id="ac-fan" style="display:contents"><button type="button" class="control-btn" data-fan="0">自動</button><button type="button" class="control-btn" data-fan="1">低</button><button type="button" class="control-btn" data-fan="2">中</button><button type="button" class="control-btn" data-fan="3">高</button></span><button type="button" id="fu-quiet" class="control-btn" hidden>靜音</button></div></div>
 <div class="control-item" id="ac-swing"><span class="control-label">擺風</span><div class="control-buttons"><button type="button" class="control-btn" id="ac-vertical">上下擺風</button><button type="button" class="control-btn" id="ac-horizontal">左右擺風</button></div></div>
+<div class="control-item mi-rh" id="apple-fan-row" hidden>
+<label for="apple-fan">Apple 家庭風速相容<small id="apple-fan-note">空調自動調速時，所有 Matter 平台會顯示上次固定檔，首次顯示低速。切換到其他檔位即可改為手動。實際風速模式請看上方，關閉此選項可讓 Matter 顯示自動。</small></label>
+<input id="apple-fan" type="checkbox" role="switch" aria-label="Apple 家庭風速相容" aria-describedby="apple-fan-note" disabled>
+</div>
 <div class="control-item" id="ac-services"><span class="control-label">空調服務</span><div class="control-buttons"><button type="button" class="control-btn" data-service="5">睡眠</button><button type="button" class="control-btn" data-service="8">清淨</button><button type="button" class="control-btn" data-service="23">防霉</button><button type="button" class="control-btn" data-service="24">清潔</button><button type="button" class="control-btn" data-service="26">強力</button><button type="button" class="control-btn" data-service="27">節能</button><button type="button" class="control-btn" data-service="30">蜂鳴器</button><button type="button" class="control-btn" data-service="32">保濕</button><button type="button" class="control-btn" data-service="57">結霜清洗</button></div></div>
 <div class="control-item" id="ac-timers"><span class="control-label">定時器（分鐘）</span><div class="control-buttons"><label class="control-label">睡眠 <input class="control-range" data-service="6" type="range" min="0" max="1440" step="1" value="0"></label><label class="control-label">開機 <input class="control-range" data-service="11" type="range" min="0" max="1440" step="1" value="0"></label><label class="control-label">關機 <input class="control-range" data-service="12" type="range" min="0" max="1440" step="1" value="0"></label></div></div>
 </div>
@@ -440,8 +444,28 @@ $('dh-mijia-rh').onchange=async()=>{
   }catch(e){toast(e.message||'無法儲存米家顯示設定')}
   finally{box.checked=savedMiHumidity;miHumiditySaving=false;box.disabled=controlBusy||!controlReady}
 };
+let savedAppleFan=true,appleFanSaving=false;
+$('apple-fan').onchange=async()=>{
+  const box=$('apple-fan'),wanted=box.checked;
+  if(!config||!controlReady||busy||controlBusy||appleFanSaving||$('ac-controls').hidden||$('apple-fan-row').hidden){
+    box.checked=savedAppleFan;return
+  }
+  appleFanSaving=true;box.disabled=true;
+  const body=new URLSearchParams({token:config.token,command:'apple_fan_compat',value:wanted?'1':'0'});
+  try{
+    const res=await json('/control',{method:'POST',body});
+    if(!res.ok||res.apple_fan_compat!==wanted)throw Error('儲存失敗，請重新整理後再試。');
+    savedAppleFan=wanted;
+    toast(wanted?'已開啟相容顯示，等待空調回報':'已恢復 Matter 自動風速顯示，等待空調回報')
+  }catch(e){toast(e.message||'無法儲存風速相容設定')}
+  finally{box.checked=savedAppleFan;appleFanSaving=false;box.disabled=controlBusy||!controlReady}
+};
 function render(s){
   renderMqtt(s.mqtt);renderAppliance(s.appliance);renderControls(s.appliance);
+  const fanAvailable=s.appliance?.type==='air_conditioner'&&controlReady&&typeof s.apple_fan_compat==='boolean';
+  $('apple-fan-row').hidden=!fanAvailable;
+  if(fanAvailable&&!appleFanSaving)$('apple-fan').checked=savedAppleFan=s.apple_fan_compat;
+  $('apple-fan').disabled=!fanAvailable||appleFanSaving||controlBusy;
   if(s.appliance?.type==='dehumidifier'){
     const box=$('dh-mijia-rh');
     if(!miHumiditySaving&&typeof s.mijia_humidity==='boolean')box.checked=savedMiHumidity=s.mijia_humidity;

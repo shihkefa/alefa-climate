@@ -1,5 +1,5 @@
 'use strict';
-// Offline projection of the actual D17 portal. Run with node check_fujitsu_portal.cjs.
+// Offline projection of the actual AFW01 portal. Run with node check_fujitsu_portal.cjs.
 const {readFileSync}=require('node:fs');
 const {join}=require('node:path');
 const assert=require('node:assert/strict');

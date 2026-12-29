@@ -1,4 +1,4 @@
-"""Test the D17 BOOT gesture helper with a simulated 32-bit millisecond clock."""
+"""Test the AFW01 BOOT gesture helper with a simulated 32-bit millisecond clock."""
 import argparse
 import os
 from pathlib import Path
@@ -105,7 +105,7 @@ def main():
         args.emit_cpp.write_text(src, encoding="utf8")
         print("WROTE:", args.emit_cpp)
         return
-    with tempfile.TemporaryDirectory(prefix="d17-boot74-") as folder:
+    with tempfile.TemporaryDirectory(prefix="afw01-boot74-") as folder:
         cpp = Path(folder) / "boot74.cpp"
         cpp.write_text(src, encoding="utf8")
         exe = cpp.with_suffix(".exe" if os.name == "nt" else "")

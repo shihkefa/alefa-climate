@@ -1,4 +1,4 @@
-"""Emulate the Gree and Midea indoor units for the extracted D17 bus driver."""
+"""Emulate the Gree and Midea indoor units for the extracted AFW01 bus driver."""
 TESTS = r'''
 namespace gm_test {
 using Bytes=std::vector<uint8_t>;

@@ -1,5 +1,5 @@
 'use strict';
-// Run the embedded D17 controls against simulated status and HTTP responses.
+// Run the embedded AFW01 controls against simulated status and HTTP responses.
 const {readFileSync}=require('node:fs');
 const {join}=require('node:path');
 const {gunzipSync}=require('node:zlib');

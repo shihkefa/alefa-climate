@@ -86,8 +86,24 @@ void AutoFan::control(const fan::FanCall &call) {
   else if(call.get_state() && *call.get_state()) parent_->request_fan(1);
 }
 ApplianceAuto::ApplianceAuto() : FC::Delegate(4) { global_appliance=this; }
+bool ApplianceAuto::save_apple_fan_compat(bool enabled) {
+  if (!is_ac(profile()) || !portal_ready()) return false;
+  if (enabled == apple_fan_compat()) return true;
+  nvs_handle_t h;
+  if (nvs_open("alefa_display", NVS_READWRITE, &h) != ESP_OK) return false;
+  const bool ok = nvs_set_u8(h, "ac_slider", enabled ? 1 : 0) == ESP_OK && nvs_commit(h) == ESP_OK;
+  nvs_close(h);
+  if (ok) apple_fan_compat_.store(enabled);
+  return ok;
+}
 void ApplianceAuto::setup() {
   nvs_handle_t h;
+  uint8_t slider = 1;
+  if (nvs_open("alefa_display", NVS_READONLY, &h) == ESP_OK) {
+    if (nvs_get_u8(h, "ac_slider", &slider) == ESP_OK && slider <= 1)
+      apple_fan_compat_.store(slider != 0);
+    nvs_close(h);
+  }
   if(nvs_open("alefa-auto",NVS_READONLY,&h)==ESP_OK) {
     size_t len=sizeof(stored_); StoredProfile p{};
     if(nvs_get_blob(h,"profile",&p,&len)==ESP_OK && len==sizeof(p) && p.magic==stored_.magic &&
@@ -1463,14 +1479,22 @@ void ApplianceAuto::report_matter_(State s,uint32_t generation,float heat,float 
       auto *fan_server=static_cast<chip::app::Clusters::FanControlCluster *>(fan_base);
       const uint8_t mode = !s.power ? 0 : s.speed == 0 ? 5 :
           s.speed <= 2 ? 1 : s.speed == 3 ? 2 : 3;
-      const uint8_t speed = mode >= 1 && mode <= 3 ? mode : 0;
+      // In Auto the appliance reports the setting (0), not the actual RPM.
+      // Only use a level confirmed by the appliance, never a pending write.
+      // The optional slider projection avoids a null setting on Apple Home.
+      // Keep the physical Auto, ESPHome, MQTT and portal states unchanged.
+      if (mode >= 1 && mode <= 3) matter_ac_last_level_ = mode;
+      const uint8_t speed = s.power ? matter_ac_last_level_ : 0;
+      const uint8_t display_mode = mode == 5 && apple_fan_compat_.load() ? speed : mode;
       matter::MatterLocalReportGuard local_report;
       reporting_=true;
-      fan_server->SetFanMode(static_cast<FC::FanModeEnum>(mode));
-      // Setting zero would change FanMode Auto back to Off in the SDK.
-      if (mode != 5) fan_server->SetSpeedSetting(chip::app::DataModel::MakeNullable(speed));
+      fan_server->SetFanMode(static_cast<FC::FanModeEnum>(display_mode));
+      // Native Auto requires null settings. Never write a speed in that mode.
+      if (display_mode != 5) fan_server->SetSpeedSetting(chip::app::DataModel::MakeNullable(speed));
       fan_server->SetSpeedCurrent(speed);
-      fan_server->SetPercentCurrent(speed == 0 ? 0 : speed == 1 ? 33 : speed == 2 ? 67 : 100);
+      // Match FanControlCluster::ApplySpeedSettingChanged (floor, not round).
+      // 67% is already High for a three-speed controller.
+      fan_server->SetPercentCurrent(static_cast<uint8_t>(speed * 100 / 3));
       chip::BitMask<FC::RockBitmap> rock;
       if (swing_state(s,false) == 1)
         rock.Set(FC::RockBitmap::kRockUpDown);
@@ -1597,7 +1621,7 @@ void ApplianceAuto::snapshot_(const char *status) {
 }
 std::string ApplianceAuto::status_json() { LockGuard lock(snapshot_mutex_); return snapshot_json_; }
 void ApplianceAuto::dump_config() {
-  ESP_LOGCONFIG(TAG,"Universal 0.7.12 D17 (Mijia TX6/RX7): TaiSEIA SA 1/4 + Daikin S21/X50A + Mitsubishi CN105 + MHI CNS SPI + Fujitsu TFSXW1 + Gree + Midea + Mijia bridge; profile=%u",unsigned(profile()));
+  ESP_LOGCONFIG(TAG,"Universal 0.7.13 D17 (Mijia TX6/RX7): TaiSEIA SA 1/4 + Daikin S21/X50A + Mitsubishi CN105 + MHI CNS SPI + Fujitsu TFSXW1 + Gree + Midea + Mijia bridge; profile=%u",unsigned(profile()));
   ESP_LOGCONFIG(TAG,"Auto-detection uses read queries only. Four-speed dehumidifier profile.");
 }
 } // namespace

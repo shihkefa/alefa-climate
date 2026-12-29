@@ -23,7 +23,7 @@
 #include <unistd.h>
 #endif
 
-namespace d17_fixture {
+namespace afw01_fixture {
 #ifdef _WIN32
 inline SOCKET peer = INVALID_SOCKET;
 #else
@@ -106,10 +106,10 @@ inline bool dispatch_one() {
   }
   return true;
 }
-}  // namespace d17_fixture
+}  // namespace afw01_fixture
 
 inline void fixture_open(uint16_t port) {
-  using namespace d17_fixture;
+  using namespace afw01_fixture;
   require(port != 0, "expected an ephemeral port");
   input.clear();
   sub_id = next_id = 0;
@@ -136,7 +136,7 @@ inline void fixture_open(uint16_t port) {
 inline void fixture_connect(const std::string &client, const std::string &username,
                             const std::string &password, const std::string &will_topic,
                             const std::string &will_message) {
-  using namespace d17_fixture;
+  using namespace afw01_fixture;
   // Clean session, retained QoS 1 will and the fixture's test credentials.
   send_packet(0x10, field("MQTT") + char(4) + char(0xee) + word(30) +
               field(client) + field(will_topic) + field(will_message) +
@@ -144,7 +144,7 @@ inline void fixture_connect(const std::string &client, const std::string &userna
 }
 
 inline void fixture_subscribe(const std::string &topic, int qos) {
-  using namespace d17_fixture;
+  using namespace afw01_fixture;
   require(qos == 1 && !sub_id, "unexpected subscription");
   sub_id = identifier();
   send_packet(0x82, word(sub_id) + field(topic) + char(qos));
@@ -152,14 +152,14 @@ inline void fixture_subscribe(const std::string &topic, int qos) {
 
 inline void fixture_publish(const std::string &topic, const std::string &data,
                             int qos, int retain) {
-  using namespace d17_fixture;
+  using namespace afw01_fixture;
   require((qos == 0 || qos == 1) && (retain == 0 || retain == 1), "bad publish flags");
   send_packet(uint8_t(0x30 | (qos << 1) | retain),
               field(topic) + (qos ? word(identifier()) : std::string{}) + data);
 }
 
 inline bool fixture_poll() {
-  using namespace d17_fixture;
+  using namespace afw01_fixture;
   if (dispatch_one()) return true;
   fd_set reads;
   FD_ZERO(&reads);

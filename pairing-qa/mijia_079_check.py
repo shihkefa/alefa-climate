@@ -221,7 +221,7 @@ int main(){
  VERIFY(db.output.back()[9]==add8(db.output.back().data(),9));
  puts("PASS: legacy opt-in power-only DH profile remains compatible");
 
- // Current D17 YAML: use real six-byte 12G changes, split as on the USB
+ // Current AFW01 YAML: use real six-byte 12G changes, split as on the USB
  // trace. Never let the AC panel set a DH temperature or operating mode.
  dh.allowed_=true;dh.stored_.type=dh.profile_=Profile::TAI_DEHUM;
  db.set_dehumidifier_power_only(false);db.set_dehumidifier_fan_control(true);

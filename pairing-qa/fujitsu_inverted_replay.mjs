@@ -1,4 +1,4 @@
-// Offline. Set D17_FUJITSU_TRACE=trace.json while running the UART workflow,
+// Offline. Set AFW01_FUJITSU_TRACE=trace.json while running the UART workflow,
 // then run node fujitsu_inverted_replay.mjs path/to/lab/dist [trace.json].
 // Without a trace file, the same checks run on short reference transactions.
 import assert from 'node:assert/strict';
@@ -7,7 +7,7 @@ import {resolve} from 'node:path';
 import {pathToFileURL} from 'node:url';
 
 const [, , dist, requestFile] = process.argv;
-assert(dist && process.argv.length <= 4, 'Expected a TaiSEIA Lab v1.5.6 dist directory and optional D17 trace.json');
+assert(dist && process.argv.length <= 4, 'Expected a TaiSEIA Lab v1.5.6 dist directory and optional AFW01 trace.json');
 const load = name => import(pathToFileURL(resolve(dist, name + '.js')));
 const {Burst24,Direct24,encode24} = await load('ch34024');
 const {FujitsuEngine} = await load('fujitsu');
@@ -140,6 +140,6 @@ function replay(requests){
 const {writes,verifies,largest}=replay(trace);
 assert.equal(largest,4);
 replay([Init1,Init2,CAP,write(0x1000,0),read([0x1000]),A,B,A]);
-console.log('PASS '+(requestFile?'D17 UART trace':'reference trace')+' / TaiSEIA Lab Direct24: '+trace.length+
+console.log('PASS '+(requestFile?'AFW01 UART trace':'reference trace')+' / TaiSEIA Lab Direct24: '+trace.length+
   ' requests, '+writes+' single writes, '+verifies+' ordered verifications, largest '+largest+
   ' registers, both inverted return copies, early write after CAP');

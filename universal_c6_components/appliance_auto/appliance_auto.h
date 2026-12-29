@@ -177,6 +177,8 @@ class ApplianceAuto : public Component, public uart::UARTDevice,
   // Control endpoint used by the local setup page. It is deliberately kept
   // behind the same online/configured gate as the native ESPHome entities.
   bool portal_control(const std::string &command, int service, int value);
+  bool apple_fan_compat() const { return apple_fan_compat_.load(); }
+  bool save_apple_fan_compat(bool enabled);
   bool mqtt_control(const std::string &command, int service, int value);
   bool portal_ready() const { return control_ready_.load(); }
   bool validate_portal_control_(const std::string &command, int service, int value) const;
@@ -239,6 +241,9 @@ class ApplianceAuto : public Component, public uart::UARTDevice,
   bool beeper_armed_{false};
   uint32_t beeper_due_ms_{0};
   bool reporting_{false}; // Matter thread only
+  // Last confirmed running level on the AC endpoint. Never a control target.
+  uint8_t matter_ac_last_level_{1};
+  std::atomic<bool> apple_fan_compat_{true};
   uint32_t sent_ms_{0}, next_ms_{0}, last_status_ms_{0}, last_poll_ms_{0}, temperature_ms_{0};
   std::vector<uint8_t> rx_, request_;
   std::deque<std::vector<uint8_t>> commands_;

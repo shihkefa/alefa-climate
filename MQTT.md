@@ -1,4 +1,4 @@
-# D17 v0.7.11　MQTT 操作指南
+# AFW01 v0.7.13　MQTT 操作指南
 
 **MQTT 預設關閉。** 需要一台控制器能連到的 MQTT 伺服器（Broker）。控制器使用 MQTT 3.1.1，透過家中 Wi-Fi 連線。使用原本的 ESPHome 整合、Matter、控制頁或米家時，可讓 MQTT 保持關閉。
 
@@ -78,7 +78,7 @@ alefa/alefa-climate-a1b2c3/result
 下列示意只列出 `/state` 的部分欄位。
 
 ```json
-{"name":"alefa-climate-a1b2c3","version":"0.7.11","protocol":"TaiSEIA","type":"air_conditioner","online":true,"power":true,"mode":"cool","target":26,"fan":0,"temperature":27.5,"energy_kwh":12.3,"beeper":true}
+{"name":"alefa-climate-a1b2c3","version":"0.7.13","protocol":"TaiSEIA","type":"air_conditioner","online":true,"power":true,"mode":"cool","target":26,"fan":0,"temperature":27.5,"energy_kwh":12.3,"beeper":true}
 ```
 
 - `type` 為 `air_conditioner`、`dehumidifier` 或 `unknown`。`protocol` 是控制器識別的協議。家電離線、沒有該功能或尚無讀值時，對應欄位可能為 `null`，請勿拿來當作 0 或關閉。

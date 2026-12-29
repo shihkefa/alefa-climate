@@ -158,7 +158,7 @@ int esp_mqtt_client_start(FakeClient *c) {
 }
 int esp_mqtt_client_subscribe_single(FakeClient *c, const char *topic, int qos) {
   fixture_subscribe(topic, qos);
-  c->subscription = d17_fixture::sub_id;
+  c->subscription = afw01_fixture::sub_id;
   return c->subscription;
 }
 int esp_mqtt_client_publish(FakeClient *, const char *topic, const char *data, int len, int qos, int retain) {

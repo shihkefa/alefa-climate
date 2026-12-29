@@ -407,6 +407,22 @@ void PairingPortal::handleRequest(AsyncWebServerRequest *request) {
       const auto command = request->arg("command");
       const auto service_text = request->arg("service");
       const auto value_text = request->arg("value");
+      if (command == "apple_fan_compat") {
+        if (!service_text.empty() || (value_text != "0" && value_text != "1")) {
+          request->send(400, "text/plain", "風速相容設定無效"); return;
+        }
+        auto *device = appliance_auto::global_appliance;
+        if (!device || !device->portal_ready() || !appliance_auto::is_ac(device->profile())) {
+          request->send(409, "text/plain", "請先連上空調"); return;
+        }
+        const bool enabled = value_text == "1";
+        if (!device->save_apple_fan_compat(enabled)) {
+          request->send(500, "text/plain", "無法儲存風速相容設定，請稍後再試"); return;
+        }
+        request->send(200, "application/json", enabled ?
+          "{\"ok\":true,\"apple_fan_compat\":true}" : "{\"ok\":true,\"apple_fan_compat\":false}");
+        return;
+      }
       if(command=="mijia_humidity") {
         if(!service_text.empty() || (value_text!="0" && value_text!="1")) {
           request->send(400,"text/plain","米家顯示設定無效");return;
@@ -520,6 +536,8 @@ void PairingPortal::handleRequest(AsyncWebServerRequest *request) {
     status += ",\"ip\":" + json_quote(ap ? "192.168.4.1" : current_ip());
     status += ",\"mqtt\":" + mqtt_.status_json(ap_live_.load());
     status += mijia_bridge::humidity_display.enabled() ? ",\"mijia_humidity\":true" : ",\"mijia_humidity\":false";
+    if (appliance_auto::is_ac(appliance_auto::global_appliance->profile()))
+      status += appliance_auto::global_appliance->apple_fan_compat() ? ",\"apple_fan_compat\":true" : ",\"apple_fan_compat\":false";
     status += ",\"appliance\":" + appliance_auto::global_appliance->status_json() + "}";
     auto *response = request->beginResponse(200, "application/json", status);
     response->addHeader("Cache-Control", "no-store");

@@ -1,9 +1,9 @@
 # ESPHome Native API over Wi-Fi + Matter over Wi-Fi (on-network commissioning).
 # ESP32-C6 SuperMini, ESP-IDF. ESPHome owns the Wi-Fi station.
 # Experimental firmware: USB flash and hardware validation required.
-# D17 MHI CNS SPI slave: GPIO20 MISO / GPIO19 MOSI / GPIO18 SCK. Internal CS.
+# AFW01 (PCB D17) MHI CNS SPI slave: GPIO20 MISO / GPIO19 MOSI / GPIO18 SCK. Internal CS.
 # UART TX20/RX19. Runtime detection: TaiSEIA 9600 8N1 / S21 2400 8E2 / CN105 2400 8E1 / X50A 9600 8E1.
-# Fujitsu TFSXW1: inverted 9600 8N1 with timed wake-up, then plain UART for bench simulation.
+# Fujitsu TFSXW1: inverted TX and RX at 9600 8N1 including during bench simulation.
 # Gree: 4800 8E1. Midea AC: 9600 8N1. Both non-inverted.
 # Requires the correct level shifter and appliance connector; software cannot identify wiring.
 # Mijia module: separate 3.3V UART, TX6/RX7, 115200 8N1.
@@ -29,7 +29,7 @@ esphome:
   name_add_mac_suffix: true
   project:
     name: "alefa.universal-c6"
-    version: "0.7.12"
+    version: "0.7.13"
 
 esp32:
   variant: ESP32C6

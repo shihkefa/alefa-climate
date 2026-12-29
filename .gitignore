@@ -17,8 +17,9 @@ secrets.yaml
 
 # Deliberately published, versioned and checksum-verified release artifacts
 !releases/v*/alefa-universal.factory.bin
-!releases/v*/Alpha-Universal-C6-*-Matter.zip
-!releases/v*/validation/*.log
 !releases/v*/alefa-universal.app.bin
-!releases/v*/Alefa-D17-v*.zip
+!releases/v*/AFW01-v*.zip
 /validation/
+!hardware/pcb/*.zip
+!releases/v*/AFW01-Hardware-*.zip
+/hardware/enclosure/generated/
